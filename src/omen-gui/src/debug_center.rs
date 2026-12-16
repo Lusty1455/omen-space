@@ -958,7 +958,7 @@ pub fn build_embedded(window: &adw::ApplicationWindow) -> gtk::Box {
                 .replace("{bindings}", &binding_count.to_string())
                 .replace("{hwdb}", hwdb_label);
             if let Some(row) = row_w.upgrade() {
-                row.set_subtitle(&subtitle);
+                row.set_subtitle(&glib::markup_escape_text(&subtitle));
             }
             let (badge_text, badge_class) = if macro_supported && macro_table_present {
                 ("debug_macro_hw_badge_ok", "badge-ok")

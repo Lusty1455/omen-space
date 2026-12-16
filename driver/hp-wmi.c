@@ -2274,10 +2274,16 @@ static int hp_wmi_macro_table_apply(const u8 *table)
 	return ret;
 }
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
 #define HPWMI_BIN_ATTR_CONST const
 #else
 #define HPWMI_BIN_ATTR_CONST
+#endif
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+#define HPWMI_BIN_VISIBLE_CONST const
+#else
+#define HPWMI_BIN_VISIBLE_CONST
 #endif
 
 static ssize_t hp_wmi_macro_table_read(struct file *filp, struct kobject *kobj,
@@ -2294,7 +2300,8 @@ static ssize_t hp_wmi_macro_table_read(struct file *filp, struct kobject *kobj,
 	if (!hp_wmi_macro_table_cache) {
 		ret = -ENODATA;
 	} else {
-		memcpy(buf, hp_wmi_macro_table_cache + off, count);
+		if (count)
+			memcpy(buf, hp_wmi_macro_table_cache + off, count);
 		ret = count;
 	}
 	mutex_unlock(&hp_wmi_macro_mutex);
@@ -2344,7 +2351,7 @@ static ssize_t hp_wmi_macro_table_write(struct file *filp, struct kobject *kobj,
 }
 
 static umode_t hp_wmi_macro_table_is_visible(struct kobject *kobj,
-					     HPWMI_BIN_ATTR_CONST struct bin_attribute *attr,
+					     HPWMI_BIN_VISIBLE_CONST struct bin_attribute *attr,
 					     int n)
 {
 	return is_omen_macro_key_board() ? attr->attr.mode : 0;
@@ -2360,7 +2367,7 @@ static HPWMI_BIN_ATTR_CONST struct bin_attribute macro_table_bin_attr = {
 	.write = hp_wmi_macro_table_write,
 };
 
-#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
 static const struct bin_attribute *const hp_wmi_bin_attrs[] = {
 #else
 static struct bin_attribute *hp_wmi_bin_attrs[] = {
@@ -3718,19 +3725,19 @@ static const u8 hp_omen_macro_scancodes[HP_OMEN_MACRO_KEY_COUNT] = {
 
 static int hp_wmi_macro_key_setup(void)
 {
-	u8 *p;
+	u8 *new_cache = NULL;
+	u8 *table, *p;
 	int layer, key, ret;
 
 	mutex_lock(&hp_wmi_macro_mutex);
 	if (!hp_wmi_macro_table_cache) {
-		hp_wmi_macro_table_cache = kzalloc(HPWMI_MACRO_TABLE_SIZE,
-						   GFP_KERNEL);
-		if (!hp_wmi_macro_table_cache) {
+		new_cache = kzalloc(HPWMI_MACRO_TABLE_SIZE, GFP_KERNEL);
+		if (!new_cache) {
 			mutex_unlock(&hp_wmi_macro_mutex);
 			return -ENOMEM;
 		}
 
-		p = hp_wmi_macro_table_cache;
+		p = new_cache;
 		for (layer = 0; layer < HP_OMEN_MACRO_LAYER_COUNT; layer++) {
 			for (key = 0; key < HP_OMEN_MACRO_KEY_COUNT; key++) {
 				u8 sc = hp_omen_macro_scancodes[key];
@@ -3740,10 +3747,19 @@ static int hp_wmi_macro_key_setup(void)
 				*p++ = sc | HP_OMEN_MACRO_KEY_RELEASE;
 			}
 		}
+		table = new_cache;
+	} else {
+		table = hp_wmi_macro_table_cache;
 	}
 
-	ret = hp_wmi_macro_table_apply(hp_wmi_macro_table_cache);
+	ret = hp_wmi_macro_table_apply(table);
+	if (!ret && new_cache) {
+		hp_wmi_macro_table_cache = new_cache;
+		new_cache = NULL;
+	}
 	mutex_unlock(&hp_wmi_macro_mutex);
+
+	kfree(new_cache);
 
 	return ret;
 }

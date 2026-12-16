@@ -160,17 +160,31 @@ fn write_guide_dismissed_to_path(path: &std::path::Path, dismissed: bool) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let mut json = serde_json::json!({});
-    if let Ok(raw) = std::fs::read_to_string(path) {
-        if let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) {
-            if parsed.is_object() {
-                json = parsed;
-            }
+    let mut json = if path.exists() {
+        let Ok(raw) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&raw) else {
+            return;
+        };
+        if !parsed.is_object() {
+            return;
         }
-    }
+        parsed
+    } else {
+        serde_json::json!({})
+    };
     json["macro_guide_dismissed"] = serde_json::json!(dismissed);
-    if let Ok(pretty) = serde_json::to_string_pretty(&json) {
-        let _ = std::fs::write(path, pretty);
+    let Ok(pretty) = serde_json::to_string_pretty(&json) else {
+        return;
+    };
+    let tmp_path = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp_path, pretty).is_ok() {
+        if std::fs::rename(&tmp_path, path).is_err() {
+            let _ = std::fs::remove_file(&tmp_path);
+        }
+    } else {
+        let _ = std::fs::remove_file(&tmp_path);
     }
 }
 
@@ -1156,6 +1170,7 @@ pub fn build_page() -> gtk::Box {
         let row = adw::ActionRow::builder()
             .title(format!("P{}", key_idx + 1))
             .subtitle(&initial_subtitle)
+            .use_markup(false)
             .build();
         let record_btn = gtk::Button::builder()
             .label(i18n::t("macro_record"))
@@ -1318,6 +1333,7 @@ pub fn build_page() -> gtk::Box {
 
     let cmd_row = adw::ActionRow::builder()
         .title(MACRO_OPTIN_CMD)
+        .use_markup(false)
         .css_classes(["os-mono"])
         .build();
     detect_group.add(&cmd_row);
@@ -1351,12 +1367,12 @@ pub fn build_page() -> gtk::Box {
         let match_badge_w = match_badge.downgrade();
         Rc::new(move |snap: &HardwareSnapshot| {
             if let Some(row) = detect_row_w.upgrade() {
-                row.set_subtitle(&detect_subtitle(snap));
+                row.set_subtitle(&glib::markup_escape_text(&detect_subtitle(snap)));
             }
             let tier = classify_hardware(&snap.board_name, &snap.product_name);
             let (badge_text, badge_css) = match_tier_badge(tier);
             if let Some(row) = match_row_w.upgrade() {
-                row.set_subtitle(&match_tier_hint(snap, tier));
+                row.set_subtitle(&glib::markup_escape_text(&match_tier_hint(snap, tier)));
             }
             if let Some(badge) = match_badge_w.upgrade() {
                 badge.set_label(badge_text);

@@ -6,11 +6,16 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Mutex;
 
 pub const SYSFS_MACRO_TABLE_PATH: &str = "/sys/devices/platform/hp-wmi/macro_table";
 pub const CONFIG_PATH: &str = "/etc/omen-space/macros.json";
 /// Hard upper bound on incoming D-Bus macro configuration JSON payloads.
 pub const MAX_CONFIG_JSON_BYTES: usize = 64 * 1024;
+
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn is_supported() -> bool {
     Path::new(SYSFS_MACRO_TABLE_PATH).exists()
@@ -67,11 +72,11 @@ fn save_config_to(config: &MacroConfig, path: &Path) -> Result<(), String> {
                 .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
         }
     }
-    let tmp_path = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let tmp_path = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
     let write_res = OpenOptions::new()
         .write(true)
-        .create(true)
-        .truncate(true)
+        .create_new(true)
         .mode(0o600)
         .open(&tmp_path)
         .and_then(|mut f| {
@@ -103,6 +108,7 @@ fn apply_and_save_to(
     sysfs_path: &Path,
     config_path: &Path,
 ) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let table = encode_macro_table(config)?;
     write_table_to(&table, sysfs_path)?;
     save_config_to(config, config_path)
@@ -129,8 +135,29 @@ pub fn restore_on_startup() {
         info!("Macro table sysfs node not present; skipping macro restore");
         return;
     }
-    let config = load_config();
-    match apply_and_save(&config) {
+    let config_path = Path::new(CONFIG_PATH);
+    if !config_path.exists() {
+        info!("No saved macro config at {CONFIG_PATH}; keeping firmware defaults");
+        return;
+    }
+    let raw = match fs::read_to_string(config_path) {
+        Ok(raw) => raw,
+        Err(e) => {
+            warn!("Failed to read {CONFIG_PATH} ({e}); keeping firmware defaults");
+            return;
+        }
+    };
+    let config = match parse_config_json(&raw) {
+        Ok(config) => config,
+        Err(e) => {
+            warn!("Macro config at {CONFIG_PATH} is invalid ({e}); keeping firmware defaults");
+            return;
+        }
+    };
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    match encode_macro_table(&config)
+        .and_then(|table| write_table_to(&table, Path::new(SYSFS_MACRO_TABLE_PATH)))
+    {
         Ok(()) => info!("Restored macro key configuration from {CONFIG_PATH}"),
         Err(e) => warn!("Failed to restore macro key configuration: {e}"),
     }
