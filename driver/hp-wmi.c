@@ -2353,7 +2353,7 @@ static umode_t hp_wmi_macro_table_is_visible(struct kobject *kobj,
 static HPWMI_BIN_ATTR_CONST struct bin_attribute macro_table_bin_attr = {
 	.attr = {
 		.name = "macro_table",
-		.mode = 0644,
+		.mode = 0600,
 	},
 	.size = HPWMI_MACRO_TABLE_SIZE,
 	.read = hp_wmi_macro_table_read,

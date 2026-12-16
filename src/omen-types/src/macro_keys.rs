@@ -389,6 +389,9 @@ fn encode_binding(binding: &MacroBinding, key_index: usize) -> Result<Vec<u8>, S
             }
         }
     }
+    if slot.len() < 2 {
+        return Err("Macro binding produced no scancodes".to_string());
+    }
     if slot.len() > MACRO_SLOT_SIZE {
         return Err(format!(
             "Macro slot exceeds {MACRO_SLOT_SIZE} bytes ({} bytes)",
@@ -966,5 +969,18 @@ mod tests {
             .display_label(0),
             "Alt + Super + V"
         );
+    }
+
+    #[test]
+    fn sequence_producing_no_scancodes_is_rejected() {
+        let mut cfg = MacroConfig::default();
+        cfg.layers[0][0] = MacroBinding::Sequence {
+            steps: vec![MacroStep {
+                key: "pause".into(),
+                pressed: false,
+            }],
+        };
+        let err = encode_macro_table(&cfg).expect_err("pause-only release must be rejected");
+        assert!(err.contains("no scancodes"), "{err}");
     }
 }

@@ -4,16 +4,25 @@ use log::{info, warn};
 use omen_types::macro_keys::{encode_macro_table, MacroConfig};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
+use std::os::unix::fs::OpenOptionsExt;
 use std::path::Path;
 
 pub const SYSFS_MACRO_TABLE_PATH: &str = "/sys/devices/platform/hp-wmi/macro_table";
 pub const CONFIG_PATH: &str = "/etc/omen-space/macros.json";
+/// Hard upper bound on incoming D-Bus macro configuration JSON payloads.
+pub const MAX_CONFIG_JSON_BYTES: usize = 64 * 1024;
 
 pub fn is_supported() -> bool {
     Path::new(SYSFS_MACRO_TABLE_PATH).exists()
 }
 
 pub(crate) fn parse_config_json(raw: &str) -> Result<MacroConfig, String> {
+    if raw.len() > MAX_CONFIG_JSON_BYTES {
+        return Err(format!(
+            "Macro config JSON exceeds {MAX_CONFIG_JSON_BYTES} bytes ({} bytes)",
+            raw.len()
+        ));
+    }
     let config: MacroConfig =
         serde_json::from_str(raw).map_err(|e| format!("Invalid macro config JSON: {e}"))?;
     encode_macro_table(&config)?;
@@ -58,7 +67,26 @@ fn save_config_to(config: &MacroConfig, path: &Path) -> Result<(), String> {
                 .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
         }
     }
-    fs::write(path, json).map_err(|e| format!("Failed to write {}: {e}", path.display()))
+    let tmp_path = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    let write_res = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&tmp_path)
+        .and_then(|mut f| {
+            f.write_all(json.as_bytes())?;
+            f.sync_all()
+        });
+    if let Err(e) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to write {}: {e}", tmp_path.display()));
+    }
+    if let Err(e) = fs::rename(&tmp_path, path) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(format!("Failed to replace {}: {e}", path.display()));
+    }
+    Ok(())
 }
 
 fn write_table_to(table: &[u8], sysfs_path: &Path) -> Result<(), String> {
@@ -235,5 +263,25 @@ mod tests {
             serde_json::to_value(&empty_shortcut).expect("serialize empty shortcut")
         )
         .is_err());
+    }
+
+    #[test]
+    fn macro_keys_rejects_oversized_json_and_saves_mode_0600() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let oversized = " ".repeat(MAX_CONFIG_JSON_BYTES + 1);
+        let err = parse_config_json(&oversized).expect_err("oversized JSON must be rejected");
+        assert!(err.contains("exceeds"), "{err}");
+
+        let dir = temp_dir("perms");
+        let config_path = dir.join("macros.json");
+        save_config_to(&MacroConfig::default(), &config_path).expect("save config");
+        let mode = fs::metadata(&config_path)
+            .expect("stat saved config")
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+        let _ = fs::remove_dir_all(&dir);
     }
 }
