@@ -37,9 +37,10 @@ RestrictAddressFamilies=AF_UNIX AF_NETLINK AF_INET AF_INET6
 # Allow /sys writes for unprivileged fan/power control via udev rules
 # StateDirectory ensures /var/lib/omen-space-daemon/ is created by systemd so
 # fan_config.json can be written under ProtectSystem=strict (fixes #232)
+# -/etc/udev allows platform.rs to write 90-hp-keyboard-fixes.hwdb and run systemd-hwdb update
 ProtectKernelTunables=no
 StateDirectory=omen-space-daemon
-ReadWritePaths=/sys /etc/omen-space /var/lib/omen-space-daemon
+ReadWritePaths=/sys /etc/omen-space /var/lib/omen-space-daemon -/etc/udev
 
 [Install]
 WantedBy=multi-user.target

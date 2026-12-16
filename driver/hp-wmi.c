@@ -254,6 +254,27 @@ static const char *const omen_timed_thermal_profile_boards[] = {
 	"8BAD",
 };
 
+/*
+ * DMI board names of Omen laptops with the P1-P6 macro keys (WMI GM 0x0F /
+ * 0x17).  GM28[7] is the GPU MUX capability mask, not a macro-key indicator,
+ * so explicit board gating is required.
+ */
+static const char *const omen_macro_key_boards[] = {
+	"88F7",
+};
+
+static bool is_omen_macro_key_board(void)
+{
+	const char *board_name = dmi_get_system_info(DMI_BOARD_NAME);
+
+	if (!board_name)
+		return false;
+
+	return match_string(omen_macro_key_boards,
+			    ARRAY_SIZE(omen_macro_key_boards),
+			    board_name) >= 0;
+}
+
 /* DMI board names of Victus 16-d and 16-e laptops */
 static const char *const victus_thermal_profile_boards[] = {
 	"88EE",
@@ -679,6 +700,8 @@ enum hp_wmi_gm_commandtype {
 	 * the CPU package die.  Source: ohman docs/research.md §2.
 	 */
 	HPWMI_CHASSIS_TEMP_QUERY           = 0x23,
+	HPWMI_MACRO_PROFILE_SET            = 0x0F,
+	HPWMI_MACRO_MODE_SET               = 0x17,
 };
 
 enum hp_wmi_command {
@@ -3536,6 +3559,68 @@ static int thermal_profile_setup(struct platform_device *device)
 
 static int hp_wmi_hwmon_init(void);
 
+#define HP_OMEN_MACRO_TABLE_SIZE 4096
+#define HP_OMEN_MACRO_KEY_COUNT 6
+#define HP_OMEN_MACRO_LAYER_COUNT 5
+#define HP_OMEN_MACRO_KEY_RELEASE 0x80
+/*
+ * AT Set 1 scancodes (KEY_KP1-KEY_KP6) for the 88F7 P1-P6 macro keys.
+ * The 88F7 EC firmware does not support F13-F18 (0x64-0x69) directly in OFDA
+ * and OMEN 17-ck0xxx has no physical numpad; omen-space-daemon remaps these
+ * scancodes to F13-F18 on the internal atkbd via board-scoped hwdb (rn88F7).
+ */
+static const u8 hp_omen_macro_scancodes[HP_OMEN_MACRO_KEY_COUNT] = {
+	0x4f, 0x50, 0x51, 0x4b, 0x4c, 0x4d
+};
+
+static int hp_wmi_macro_key_setup(void)
+{
+	u8 *profile_buf, *p;
+	u32 macro_enable = 1;
+	int layer, key, ret;
+
+	profile_buf = kzalloc(HP_OMEN_MACRO_TABLE_SIZE, GFP_KERNEL);
+	if (!profile_buf)
+		return -ENOMEM;
+
+	p = profile_buf;
+	for (layer = 0; layer < HP_OMEN_MACRO_LAYER_COUNT; layer++) {
+		for (key = 0; key < HP_OMEN_MACRO_KEY_COUNT; key++) {
+			u8 sc = hp_omen_macro_scancodes[key];
+
+			*p++ = 0x03;
+			*p++ = sc;
+			*p++ = sc | HP_OMEN_MACRO_KEY_RELEASE;
+		}
+	}
+
+	ret = hp_wmi_perform_query(HPWMI_MACRO_PROFILE_SET, HPWMI_GM,
+				   profile_buf, HP_OMEN_MACRO_TABLE_SIZE, 0);
+	kfree(profile_buf);
+	if (ret > 0)
+		ret = -EIO;
+	if (ret)
+		return ret;
+
+	ret = hp_wmi_perform_query(HPWMI_MACRO_MODE_SET, HPWMI_GM,
+				   &macro_enable, sizeof(macro_enable), 0);
+	if (ret > 0)
+		ret = -EIO;
+
+	return ret;
+}
+
+static void hp_wmi_macro_key_disable(void)
+{
+	u32 macro_disable = 0;
+	int ret;
+
+	ret = hp_wmi_perform_query(HPWMI_MACRO_MODE_SET, HPWMI_GM,
+				   &macro_disable, sizeof(macro_disable), 0);
+	if (ret)
+		pr_warn("Failed to disable macro keys (%d)\n", ret);
+}
+
 static int __init hp_wmi_bios_setup(struct platform_device *device)
 {
 	int err;
@@ -3561,6 +3646,12 @@ static int __init hp_wmi_bios_setup(struct platform_device *device)
 	err = thermal_profile_setup(device);
 	if (err < 0)
 		pr_warn("Failed to set up thermal profile (%d), fan control still available\n", err);
+
+	if (is_omen_macro_key_board()) {
+		err = hp_wmi_macro_key_setup();
+		if (err)
+			pr_warn("Failed to set up macro keys (%d)\n", err);
+	}
 
 	return 0;
 }
@@ -3601,6 +3692,9 @@ static void __exit hp_wmi_bios_remove(struct platform_device *device)
 		platform_profile_remove();
 #endif
 	}
+
+	if (is_omen_macro_key_board())
+		hp_wmi_macro_key_disable();
 }
 
 static int hp_wmi_resume_handler(struct device *device)
@@ -3630,6 +3724,13 @@ static int hp_wmi_resume_handler(struct device *device)
 		rfkill_set_states(wwan_rfkill,
 				  hp_wmi_get_sw_state(HPWMI_WWAN),
 				  hp_wmi_get_hw_state(HPWMI_WWAN));
+
+	if (is_omen_macro_key_board()) {
+		int err = hp_wmi_macro_key_setup();
+
+		if (err)
+			pr_warn("Failed to restore macro keys (%d)\n", err);
+	}
 
 	return 0;
 }
@@ -4565,6 +4666,9 @@ static const struct dmi_system_id broken_omen_hpc_guid_boards[] __initconst = {
 	{
 		/* 8F21: HyperX OMEN Gaming Laptop 16-ap1xxx (#430) */
 		.matches = { DMI_MATCH(DMI_BOARD_NAME, "8F21") },
+	},
+	{ /* 88F7: OMEN by HP Laptop 17-ck0xxx (#416, #418) */
+		.matches = { DMI_MATCH(DMI_BOARD_NAME, "88F7") },
 	},
 	{}
 };
