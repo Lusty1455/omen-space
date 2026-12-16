@@ -435,6 +435,7 @@ impl PlatformService {
             drop(g);
             write_hwdb_rules(prtsc, f1);
         }
+        crate::macro_keys::restore_on_startup();
 
         // Background monitor loop
         let inner_clone = svc.inner.clone();
@@ -1126,6 +1127,62 @@ impl PlatformService {
         ctxt: &zbus::object_server::SignalEmitter<'_>,
         key_name: &str,
     ) -> zbus::Result<()>;
+
+    /// GetMacroSupported() -> whether the hp-wmi macro table sysfs node exists.
+    async fn get_macro_supported(&self) -> zbus::fdo::Result<bool> {
+        Ok(crate::macro_keys::is_supported())
+    }
+
+    /// GetMacroConfig() -> current persisted MacroConfig JSON.
+    async fn get_macro_config(&self) -> zbus::fdo::Result<String> {
+        serde_json::to_string(&crate::macro_keys::load_config())
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))
+    }
+
+    /// SetMacroConfig(config_json) -> validate, write 4096-byte table, persist JSON.
+    async fn set_macro_config(
+        &self,
+        #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+        config_json: &str,
+    ) -> zbus::fdo::Result<()> {
+        crate::authz::require(
+            conn,
+            &hdr,
+            crate::authz::Level::Sensitive,
+            "change macro key configuration",
+            "SetMacroConfig",
+            &format!("len={}", config_json.len()),
+        )
+        .await?;
+        let config = crate::macro_keys::parse_config_json(config_json)
+            .map_err(zbus::fdo::Error::InvalidArgs)?;
+        tokio::task::spawn_blocking(move || crate::macro_keys::apply_and_save(&config))
+            .await
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?
+            .map_err(zbus::fdo::Error::Failed)
+    }
+
+    /// ResetMacroConfig() -> restore default macro table and persist defaults.
+    async fn reset_macro_config(
+        &self,
+        #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> zbus::fdo::Result<()> {
+        crate::authz::require(
+            conn,
+            &hdr,
+            crate::authz::Level::Sensitive,
+            "reset macro key configuration",
+            "ResetMacroConfig",
+            "",
+        )
+        .await?;
+        tokio::task::spawn_blocking(crate::macro_keys::reset_and_save)
+            .await
+            .map_err(|e| zbus::fdo::Error::Failed(e.to_string()))?
+            .map_err(zbus::fdo::Error::Failed)
+    }
 
     async fn ping(&self) -> String {
         "OK".to_string()

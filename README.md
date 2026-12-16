@@ -145,7 +145,7 @@ For the full version history, see [CHANGELOG.md](CHANGELOG.md).
 ## Documentation & Security
 
 - **[Changelog](CHANGELOG.md)** · **[Security Policy](SECURITY.md)**
-- **[Architecture Map](docs/architecture.md)** · **[Backend Daemon](docs/backend.md)** · **[Kernel Driver](docs/driver.md)** · **[GUI](docs/gui.md)** · **[CLI](docs/cli.md)** · **[Contributing](docs/CONTRIBUTING.md)**
+- **[Architecture Map](docs/architecture.md)** · **[Backend Daemon](docs/backend.md)** · **[Kernel Driver](docs/driver.md)** · **[GUI](docs/gui.md)** · **[Macro Keys (Experimental)](docs/macro-keys.md)** · **[CLI](docs/cli.md)** · **[Contributing](docs/CONTRIBUTING.md)**
 
 ---
 

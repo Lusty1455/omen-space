@@ -254,19 +254,34 @@ static const char *const omen_timed_thermal_profile_boards[] = {
 	"8BAD",
 };
 
+#define HPWMI_MACRO_TABLE_SIZE 4096
+
+static DEFINE_MUTEX(hp_wmi_macro_mutex);
+static u8 *hp_wmi_macro_table_cache;
+
 /*
- * DMI board names of Omen laptops with the P1-P6 macro keys (WMI GM 0x0F /
- * 0x17).  GM28[7] is the GPU MUX capability mask, not a macro-key indicator,
- * so explicit board gating is required.
+ * DMI board names of verified Omen laptops with the P1-P6 macro keys
+ * (WMI GM 0x0F / 0x17).  GM28[7] is the GPU MUX capability mask, not a
+ * macro-key indicator, so explicit board gating is required.
+ *
+ * Priority candidate models (17-ck0xxx variants, 17-ck1xxx, 17-ck2xxx,
+ * 17-cb, 17-an, OMEN X 17-ap, OMEN X 2S 15-dg) can be tested safely via
+ * `hp_wmi.force_macro_keys=1` before adding their board IDs here.
  */
 static const char *const omen_macro_key_boards[] = {
 	"88F7",
 };
 
+static bool force_macro_keys;
+
 static bool is_omen_macro_key_board(void)
 {
-	const char *board_name = dmi_get_system_info(DMI_BOARD_NAME);
+	const char *board_name;
 
+	if (force_macro_keys)
+		return true;
+
+	board_name = dmi_get_system_info(DMI_BOARD_NAME);
 	if (!board_name)
 		return false;
 
@@ -822,6 +837,10 @@ static bool disable_pl_default_actualization;
 module_param(disable_pl_default_actualization, bool, 0644);
 MODULE_PARM_DESC(disable_pl_default_actualization,
 		 "Skip WMI 0x29 default PL1/PL2 actualization (default: false; auto-latched on 0W RAPL collapse)");
+
+module_param(force_macro_keys, bool, 0444);
+MODULE_PARM_DESC(force_macro_keys,
+		 "Force-enable experimental P1-P6 hardware macro key support on unlisted OMEN boards");
 
 static struct rfkill *wifi_rfkill;
 static struct rfkill *bluetooth_rfkill;
@@ -2227,9 +2246,134 @@ static umode_t hp_wmi_attrs_is_visible(struct kobject *kobj,
 	return attr->mode;
 }
 
+static int hp_wmi_macro_table_apply(const u8 *table)
+{
+	u8 *profile_buf;
+	u32 macro_enable = 1;
+	int ret;
+
+	profile_buf = kzalloc(HPWMI_MACRO_TABLE_SIZE, GFP_KERNEL);
+	if (!profile_buf)
+		return -ENOMEM;
+
+	memcpy(profile_buf, table, HPWMI_MACRO_TABLE_SIZE);
+
+	ret = hp_wmi_perform_query(HPWMI_MACRO_PROFILE_SET, HPWMI_GM,
+				   profile_buf, HPWMI_MACRO_TABLE_SIZE, 0);
+	kfree(profile_buf);
+	if (ret > 0)
+		ret = -EIO;
+	if (ret)
+		return ret;
+
+	ret = hp_wmi_perform_query(HPWMI_MACRO_MODE_SET, HPWMI_GM,
+				   &macro_enable, sizeof(macro_enable), 0);
+	if (ret > 0)
+		ret = -EIO;
+
+	return ret;
+}
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+#define HPWMI_BIN_ATTR_CONST const
+#else
+#define HPWMI_BIN_ATTR_CONST
+#endif
+
+static ssize_t hp_wmi_macro_table_read(struct file *filp, struct kobject *kobj,
+				       HPWMI_BIN_ATTR_CONST struct bin_attribute *attr,
+				       char *buf, loff_t off, size_t count)
+{
+	ssize_t ret = 0;
+
+	if (off < 0 || off > HPWMI_MACRO_TABLE_SIZE ||
+	    count > (size_t)(HPWMI_MACRO_TABLE_SIZE - off))
+		return -EINVAL;
+
+	mutex_lock(&hp_wmi_macro_mutex);
+	if (!hp_wmi_macro_table_cache) {
+		ret = -ENODATA;
+	} else {
+		memcpy(buf, hp_wmi_macro_table_cache + off, count);
+		ret = count;
+	}
+	mutex_unlock(&hp_wmi_macro_mutex);
+
+	return ret;
+}
+
+static ssize_t hp_wmi_macro_table_write(struct file *filp, struct kobject *kobj,
+					HPWMI_BIN_ATTR_CONST struct bin_attribute *attr,
+					char *buf, loff_t off, size_t count)
+{
+	u8 *new_cache = NULL;
+	bool has_cache;
+	int ret;
+
+	if (off != 0 || count != HPWMI_MACRO_TABLE_SIZE)
+		return -EINVAL;
+
+	mutex_lock(&hp_wmi_macro_mutex);
+	has_cache = hp_wmi_macro_table_cache != NULL;
+	if (!has_cache) {
+		new_cache = kzalloc(HPWMI_MACRO_TABLE_SIZE, GFP_KERNEL);
+		if (!new_cache) {
+			mutex_unlock(&hp_wmi_macro_mutex);
+			return -ENOMEM;
+		}
+	}
+
+	ret = hp_wmi_macro_table_apply(buf);
+	if (!ret) {
+		if (!has_cache) {
+			memcpy(new_cache, buf, HPWMI_MACRO_TABLE_SIZE);
+			hp_wmi_macro_table_cache = new_cache;
+			new_cache = NULL;
+		} else {
+			memcpy(hp_wmi_macro_table_cache, buf,
+			       HPWMI_MACRO_TABLE_SIZE);
+		}
+	}
+	mutex_unlock(&hp_wmi_macro_mutex);
+
+	kfree(new_cache);
+
+	if (ret)
+		return ret;
+	return count;
+}
+
+static umode_t hp_wmi_macro_table_is_visible(struct kobject *kobj,
+					     HPWMI_BIN_ATTR_CONST struct bin_attribute *attr,
+					     int n)
+{
+	return is_omen_macro_key_board() ? attr->attr.mode : 0;
+}
+
+static HPWMI_BIN_ATTR_CONST struct bin_attribute macro_table_bin_attr = {
+	.attr = {
+		.name = "macro_table",
+		.mode = 0644,
+	},
+	.size = HPWMI_MACRO_TABLE_SIZE,
+	.read = hp_wmi_macro_table_read,
+	.write = hp_wmi_macro_table_write,
+};
+
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 13, 0)
+static const struct bin_attribute *const hp_wmi_bin_attrs[] = {
+#else
+static struct bin_attribute *hp_wmi_bin_attrs[] = {
+#endif
+	&macro_table_bin_attr,
+	NULL,
+};
+
 static const struct attribute_group hp_wmi_group = {
-	.attrs      = hp_wmi_attrs,
-	.is_visible = hp_wmi_attrs_is_visible,
+	.attrs          = hp_wmi_attrs,
+	.is_visible     = hp_wmi_attrs_is_visible,
+	.bin_attrs      = hp_wmi_bin_attrs,
+	.is_bin_visible = hp_wmi_macro_table_is_visible,
 };
 
 static const struct attribute_group *hp_wmi_groups[] = {
@@ -3559,7 +3703,6 @@ static int thermal_profile_setup(struct platform_device *device)
 
 static int hp_wmi_hwmon_init(void);
 
-#define HP_OMEN_MACRO_TABLE_SIZE 4096
 #define HP_OMEN_MACRO_KEY_COUNT 6
 #define HP_OMEN_MACRO_LAYER_COUNT 5
 #define HP_OMEN_MACRO_KEY_RELEASE 0x80
@@ -3575,37 +3718,32 @@ static const u8 hp_omen_macro_scancodes[HP_OMEN_MACRO_KEY_COUNT] = {
 
 static int hp_wmi_macro_key_setup(void)
 {
-	u8 *profile_buf, *p;
-	u32 macro_enable = 1;
+	u8 *p;
 	int layer, key, ret;
 
-	profile_buf = kzalloc(HP_OMEN_MACRO_TABLE_SIZE, GFP_KERNEL);
-	if (!profile_buf)
-		return -ENOMEM;
+	mutex_lock(&hp_wmi_macro_mutex);
+	if (!hp_wmi_macro_table_cache) {
+		hp_wmi_macro_table_cache = kzalloc(HPWMI_MACRO_TABLE_SIZE,
+						   GFP_KERNEL);
+		if (!hp_wmi_macro_table_cache) {
+			mutex_unlock(&hp_wmi_macro_mutex);
+			return -ENOMEM;
+		}
 
-	p = profile_buf;
-	for (layer = 0; layer < HP_OMEN_MACRO_LAYER_COUNT; layer++) {
-		for (key = 0; key < HP_OMEN_MACRO_KEY_COUNT; key++) {
-			u8 sc = hp_omen_macro_scancodes[key];
+		p = hp_wmi_macro_table_cache;
+		for (layer = 0; layer < HP_OMEN_MACRO_LAYER_COUNT; layer++) {
+			for (key = 0; key < HP_OMEN_MACRO_KEY_COUNT; key++) {
+				u8 sc = hp_omen_macro_scancodes[key];
 
-			*p++ = 0x03;
-			*p++ = sc;
-			*p++ = sc | HP_OMEN_MACRO_KEY_RELEASE;
+				*p++ = 0x03;
+				*p++ = sc;
+				*p++ = sc | HP_OMEN_MACRO_KEY_RELEASE;
+			}
 		}
 	}
 
-	ret = hp_wmi_perform_query(HPWMI_MACRO_PROFILE_SET, HPWMI_GM,
-				   profile_buf, HP_OMEN_MACRO_TABLE_SIZE, 0);
-	kfree(profile_buf);
-	if (ret > 0)
-		ret = -EIO;
-	if (ret)
-		return ret;
-
-	ret = hp_wmi_perform_query(HPWMI_MACRO_MODE_SET, HPWMI_GM,
-				   &macro_enable, sizeof(macro_enable), 0);
-	if (ret > 0)
-		ret = -EIO;
+	ret = hp_wmi_macro_table_apply(hp_wmi_macro_table_cache);
+	mutex_unlock(&hp_wmi_macro_mutex);
 
 	return ret;
 }
@@ -3615,10 +3753,15 @@ static void hp_wmi_macro_key_disable(void)
 	u32 macro_disable = 0;
 	int ret;
 
+	mutex_lock(&hp_wmi_macro_mutex);
 	ret = hp_wmi_perform_query(HPWMI_MACRO_MODE_SET, HPWMI_GM,
 				   &macro_disable, sizeof(macro_disable), 0);
 	if (ret)
 		pr_warn("Failed to disable macro keys (%d)\n", ret);
+
+	kfree(hp_wmi_macro_table_cache);
+	hp_wmi_macro_table_cache = NULL;
+	mutex_unlock(&hp_wmi_macro_mutex);
 }
 
 static int __init hp_wmi_bios_setup(struct platform_device *device)

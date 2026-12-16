@@ -105,6 +105,13 @@ const SECTIONS: &[Section] = &[
         default: None,
     },
     Section {
+        key: "macros",
+        path: crate::macro_keys::CONFIG_PATH,
+        tuning: Tuning::None,
+        validate: crate::macro_keys::validate_backup_section,
+        default: None,
+    },
+    Section {
         key: "undervolt",
         path: "/etc/omen-space/undervolt.json",
         tuning: Tuning::Whole,
@@ -832,6 +839,43 @@ mod tests {
         assert!(bundle["notes"][0].as_str().unwrap().starts_with("rgb:"));
         // Machine state is never part of a backup.
         assert!(bundle["settings"].get("mux").is_none());
+    }
+
+    #[test]
+    fn macros_section_exports_imports_and_rejects_invalid_data() {
+        let (src, dst) = (tmp_root("macros-src"), tmp_root("macros-dst"));
+        let mut cfg = omen_types::macro_keys::MacroConfig::default();
+        cfg.layers[0][2] = omen_types::macro_keys::MacroBinding::Shortcut {
+            keys: vec!["ctrl".into(), "shift".into(), "m".into()],
+        };
+        let cfg_value = serde_json::to_value(&cfg).expect("serialize config");
+        put(&src, crate::macro_keys::CONFIG_PATH, &cfg_value);
+
+        let m = machine("878A", "Intel i7");
+        let plan = roundtrip(&src, &dst, &m, &m, true);
+        assert!(
+            plan.imported.iter().any(|k| k == "macros"),
+            "{:?}",
+            plan.imported
+        );
+        assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
+        assert_eq!(read(&dst, crate::macro_keys::CONFIG_PATH), cfg_value);
+
+        let invalid = json!({
+            "version": 1,
+            "layers": [[{"type": "shortcut", "keys": ["notakey"]}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}]]
+        });
+        let bundle = json!({
+            "format": FORMAT, "version": 1, "machine": { "board_id": "878A", "cpu": "Intel i7" },
+            "settings": { "macros": invalid }
+        });
+        let err = plan_import(&bundle.to_string(), &dst, &m, true).unwrap_err();
+        assert!(err.contains("macros"), "{err}");
+        assert_eq!(read(&dst, crate::macro_keys::CONFIG_PATH), cfg_value);
     }
 
     #[test]

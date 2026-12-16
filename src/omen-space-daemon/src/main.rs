@@ -17,6 +17,7 @@ mod gamemode;
 mod hid_wizard;
 mod history;
 mod hotkey_monitor;
+mod macro_keys;
 mod mux;
 mod netapps;
 mod netdual;

@@ -15,6 +15,7 @@ mod fan_curve_editor;
 mod fan_presets;
 mod i18n;
 mod keyboardrgb;
+mod macro_keys;
 mod monitoring;
 mod mux;
 mod performance_control;
@@ -97,10 +98,16 @@ fn main() {
         // child exited immediately and was never reaped, leaving a zombie that made
         // the tray believe an overlay was already running.
         ensure_tray_running();
-        adw::init().expect("Failed to initialize libadwaita");
+        if let Err(e) = adw::init() {
+            eprintln!("[omen-gui] Failed to initialize libadwaita: {e}");
+            return;
+        }
         i18n::init();
 
-        let display = gtk::gdk::Display::default().unwrap();
+        let Some(display) = gtk::gdk::Display::default() else {
+            eprintln!("[omen-gui] No GDK display available");
+            return;
+        };
         let icon_theme = gtk::IconTheme::for_display(&display);
         let missing_standard_symbolic = !icon_theme.has_icon("dialog-warning-symbolic")
             || !icon_theme.has_icon("software-update-available-symbolic")
@@ -121,12 +128,12 @@ fn main() {
             "navigation-split-view separator, flap separator { min-width: 0px; background: transparent; }"
         );
         gtk::style_context_add_provider_for_display(
-            &gtk::gdk::Display::default().unwrap(),
+            &display,
             &provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
         gtk::style_context_add_provider_for_display(
-            &gtk::gdk::Display::default().unwrap(),
+            &display,
             &custom_provider,
             gtk::STYLE_PROVIDER_PRIORITY_APPLICATION,
         );
@@ -370,6 +377,13 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
     page_rgb.set_margin_bottom(m);
     let scroll_rgb = wrap_scrollable(&page_rgb);
 
+    let page_macro = macro_keys::build_page();
+    page_macro.set_margin_top(m);
+    page_macro.set_margin_start(m);
+    page_macro.set_margin_end(m);
+    page_macro.set_margin_bottom(m);
+    let scroll_macro = wrap_scrollable(&page_macro);
+
     // Setup dynamic on_lang_changed callback that re-renders the UI instantly
     let win_weak = window.downgrade();
     let on_lang_changed = Rc::new(move || {
@@ -544,6 +558,7 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
     stack.add_named(&scroll_mux, Some("mux"));
     stack.add_named(&scroll_mon, Some("monitoring"));
     stack.add_named(&scroll_rgb, Some("rgb"));
+    stack.add_named(&scroll_macro, Some("macro_keys"));
     stack.add_named(&scroll_app_profiles, Some("appprof"));
     stack.add_named(&scroll_security, Some("security"));
     stack.add_named(&scroll_settings, Some("settings"));
@@ -637,6 +652,51 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
         row.set_widget_name(page_name);
         sidebar_list.append(&row);
     }
+
+    // Keep Macro Keys visible by default so unlisted boards can reach the
+    // experimental hardware detection and report panel.
+    let macro_row = gtk::ListBoxRow::builder().build();
+    let macro_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(0)
+        .margin_start(12)
+        .margin_end(12)
+        .margin_top(11)
+        .margin_bottom(11)
+        .build();
+    macro_box.append(
+        &gtk::Image::builder()
+            .icon_name("input-keyboard-symbolic")
+            .pixel_size(18)
+            .build(),
+    );
+    let macro_label = gtk::Label::builder()
+        .label(i18n::t("nav_macro_keys"))
+        .margin_start(12)
+        .build();
+    let macro_badge = gtk::Label::builder()
+        .label(i18n::t("macro_experimental_badge"))
+        .css_classes(["badge-warn"])
+        .valign(gtk::Align::Center)
+        .margin_end(4)
+        .build();
+    let macro_label_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .build();
+    macro_label_box.append(&macro_label);
+    macro_label_box.append(&macro_badge);
+    let macro_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideRight)
+        .reveal_child(true)
+        .transition_duration(250)
+        .child(&macro_label_box)
+        .build();
+    sidebar_labels.push(macro_revealer.downgrade());
+    macro_box.append(&macro_revealer);
+    macro_row.set_child(Some(&macro_box));
+    macro_row.set_widget_name("macro_keys");
+    sidebar_list.append(&macro_row);
 
     sidebar_labels.push(update_text_revealer.downgrade());
 
