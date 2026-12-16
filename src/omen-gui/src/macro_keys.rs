@@ -388,7 +388,6 @@ fn open_guide_dialog(
                 .halign(gtk::Align::Start)
                 .xalign(0.0)
                 .wrap(true)
-                .selectable(true)
                 .build(),
         );
         stack.add_named(&card, Some(&format!("step-{idx}")));
