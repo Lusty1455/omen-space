@@ -3,6 +3,7 @@ use zbus::proxy;
 
 pub mod hotkey;
 pub mod i18n;
+pub mod macro_keys;
 pub mod package;
 pub mod settings_backup;
 
@@ -630,6 +631,10 @@ pub trait Platform {
     async fn check_app_update(&self) -> zbus::Result<String>;
     async fn apply_app_update(&self) -> zbus::Result<String>;
     async fn toggle_overlay(&self) -> zbus::Result<String>;
+    async fn get_macro_supported(&self) -> zbus::Result<bool>;
+    async fn get_macro_config(&self) -> zbus::Result<String>;
+    async fn set_macro_config(&self, config_json: &str) -> zbus::Result<()>;
+    async fn reset_macro_config(&self) -> zbus::Result<()>;
     async fn ping(&self) -> zbus::Result<String>;
     #[zbus(signal)]
     fn macro_key_pressed(&self, key_name: &str) -> zbus::Result<()>;

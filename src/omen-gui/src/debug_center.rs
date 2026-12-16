@@ -3,6 +3,8 @@ use crate::i18n;
 use adw::prelude::*;
 use gtk::prelude::*;
 use libadwaita as adw;
+use std::cell::RefCell;
+use std::rc::Rc;
 
 // GLib futures do not enter a Tokio runtime. Run process I/O on the shared
 // runtime and await only its join handle on the GTK main context.
@@ -134,6 +136,45 @@ pub(crate) fn build_github_issue_url(title: &str, report: &str, max_url_bytes: u
         encode(&report[..slice_end]),
         encoded_notice
     )
+}
+
+/// Launches a pre-filled GitHub issue URL, respecting the URL length budget (#364).
+pub(crate) fn launch_github_issue(title: &str, report: &str) -> bool {
+    let url = build_github_issue_url(title, report, GITHUB_URL_MAX_BYTES);
+    gtk::gio::AppInfo::launch_default_for_uri(&url, None::<&gtk::gio::AppLaunchContext>).is_ok()
+}
+
+/// Builds the shared Macro Keys hardware support report title and body.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn build_macro_hardware_report(
+    board_name: &str,
+    product_name: &str,
+    bios_version: &str,
+    macro_supported: bool,
+    table_label: &str,
+    hwdb_label: &str,
+    binding_count: usize,
+) -> (String, String) {
+    let supported_text = if macro_supported { "yes" } else { "no" };
+    let report = format!(
+        "### Macro Keys Hardware Report\n\n\
+         | Field | Value |\n\
+         |---|---|\n\
+         | Board name | `{board_name}` |\n\
+         | Product name | `{product_name}` |\n\
+         | BIOS version | `{bios_version}` |\n\
+         | Daemon macro support | {supported_text} |\n\
+         | `/sys/devices/platform/hp-wmi/macro_table` | {table_label} |\n\
+         | Custom macro bindings | {binding_count} |\n\
+         | hwdb (`90-hp-keyboard-fixes.hwdb`) | {hwdb_label} |\n\n\
+         ### Checklist\n\
+         - [ ] Booted with `hp_wmi.force_macro_keys=1`\n\
+         - [ ] `macro_table` sysfs node exists and can be read\n\
+         - [ ] hwdb rules applied with `udevadm hwdb --update && udevadm trigger`\n\
+         - [ ] P1-P6 and OMEN key events observed in Debug Center\n"
+    );
+    let title = format!("[Macro Keys] Hardware support report: {board_name}");
+    (title, report)
 }
 
 /// Opens the unified Full System Dump dialog and lets the user submit it to GitHub in one click.
@@ -836,6 +877,131 @@ pub fn build_embedded(window: &adw::ApplicationWindow) -> gtk::Box {
     });
 
     test_group.add(&macro_row);
+
+    // Macro Keys Hardware Status (Experimental) + report submission
+    let macro_hw_row = adw::ActionRow::builder()
+        .title(i18n::t("debug_macro_hw_title"))
+        .subtitle(i18n::t("debug_macro_hw_loading"))
+        .build();
+    let macro_hw_badge = gtk::Label::builder()
+        .label(i18n::t("debug_macro_hw_checking"))
+        .css_classes(["badge-neutral"])
+        .valign(gtk::Align::Center)
+        .build();
+    let macro_submit_btn = gtk::Button::builder()
+        .label(i18n::t("debug_macro_submit_report"))
+        .valign(gtk::Align::Center)
+        .sensitive(false)
+        .build();
+    let macro_hw_suffix = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .valign(gtk::Align::Center)
+        .build();
+    macro_hw_suffix.append(&macro_hw_badge);
+    macro_hw_suffix.append(&macro_submit_btn);
+    macro_hw_row.add_suffix(&macro_hw_suffix);
+    test_group.add(&macro_hw_row);
+
+    let macro_report_data: Rc<RefCell<Option<(String, String)>>> = Rc::new(RefCell::new(None));
+    {
+        let row_w = macro_hw_row.downgrade();
+        let badge_w = macro_hw_badge.downgrade();
+        let submit_w = macro_submit_btn.downgrade();
+        let data_fill = macro_report_data.clone();
+        glib::spawn_future_local(async move {
+            let read_dmi = |path: &str| {
+                std::fs::read_to_string(path)
+                    .map(|value| value.trim().to_string())
+                    .ok()
+                    .filter(|value| !value.is_empty())
+                    .unwrap_or_else(|| "Unknown".to_string())
+            };
+            let board_name = read_dmi("/sys/class/dmi/id/board_name");
+            let product_name = read_dmi("/sys/class/dmi/id/product_name");
+            let bios_version = read_dmi("/sys/class/dmi/id/bios_version");
+            let macro_table_present =
+                std::path::Path::new("/sys/devices/platform/hp-wmi/macro_table").exists();
+            let hwdb_present =
+                std::path::Path::new("/etc/udev/hwdb.d/90-hp-keyboard-fixes.hwdb").exists();
+            let macro_supported = daemon_client::get_macro_supported().await;
+            let config = daemon_client::get_macro_config().await;
+            let binding_count = config
+                .as_ref()
+                .map(|cfg| {
+                    cfg.layers
+                        .iter()
+                        .flatten()
+                        .filter(|binding| {
+                            !matches!(binding, omen_types::macro_keys::MacroBinding::Default)
+                        })
+                        .count()
+                })
+                .unwrap_or(0);
+
+            let present_label = i18n::t("debug_macro_hw_present");
+            let missing_label = i18n::t("debug_macro_hw_missing");
+            let table_label = if macro_table_present {
+                present_label
+            } else {
+                missing_label
+            };
+            let hwdb_label = if hwdb_present {
+                present_label
+            } else {
+                missing_label
+            };
+            let subtitle = i18n::t("debug_macro_hw_subtitle")
+                .replace("{board}", &board_name)
+                .replace("{bios}", &bios_version)
+                .replace("{table}", table_label)
+                .replace("{bindings}", &binding_count.to_string())
+                .replace("{hwdb}", hwdb_label);
+            if let Some(row) = row_w.upgrade() {
+                row.set_subtitle(&glib::markup_escape_text(&subtitle));
+            }
+            let (badge_text, badge_class) = if macro_supported && macro_table_present {
+                ("debug_macro_hw_badge_ok", "badge-ok")
+            } else if macro_supported || macro_table_present {
+                ("debug_macro_hw_badge_partial", "badge-warn")
+            } else {
+                ("debug_macro_hw_badge_missing", "badge-neutral")
+            };
+            if let Some(badge) = badge_w.upgrade() {
+                badge.set_label(i18n::t(badge_text));
+                badge.set_css_classes(&[badge_class]);
+            }
+
+            let (title, report) = build_macro_hardware_report(
+                &board_name,
+                &product_name,
+                &bios_version,
+                macro_supported,
+                table_label,
+                hwdb_label,
+                binding_count,
+            );
+            *data_fill.borrow_mut() = Some((title, report));
+            if let Some(btn) = submit_w.upgrade() {
+                btn.set_sensitive(true);
+            }
+        });
+    }
+    {
+        let data_click = macro_report_data;
+        let window_w = window.downgrade();
+        macro_submit_btn.connect_clicked(move |_| {
+            let Some((title, body)) = data_click.borrow().clone() else {
+                return;
+            };
+            if launch_github_issue(&title, &body) {
+                if let Some(window) = window_w.upgrade() {
+                    show_toast(&window, i18n::t("debug_macro_report_opened"));
+                }
+            }
+        });
+    }
+
     root_box.append(&test_group);
 
     // ─────────────────────────────────────────────────────────────────────────

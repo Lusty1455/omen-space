@@ -105,6 +105,13 @@ const SECTIONS: &[Section] = &[
         default: None,
     },
     Section {
+        key: "macros",
+        path: crate::macro_keys::CONFIG_PATH,
+        tuning: Tuning::None,
+        validate: crate::macro_keys::validate_backup_section,
+        default: None,
+    },
+    Section {
         key: "undervolt",
         path: "/etc/omen-space/undervolt.json",
         tuning: Tuning::Whole,
@@ -307,6 +314,13 @@ pub fn plan_import(
         let Some(imported) = settings.get(s.key) else {
             continue;
         };
+        if s.key == "macros" && !resolve(root, crate::macro_keys::SYSFS_MACRO_TABLE_PATH).exists() {
+            plan.skipped.push((
+                s.key.to_string(),
+                "macro keys are not supported on this hardware".to_string(),
+            ));
+            continue;
+        }
         let candidate = match (s.tuning, &tuning_block) {
             (Tuning::Whole, Some(reason)) => {
                 plan.skipped.push((s.key.to_string(), reason.clone()));
@@ -365,22 +379,44 @@ pub fn plan_import(
     Ok(plan)
 }
 
-/// Write via a temporary file + rename so a crash never leaves a half-written
-/// file (which the loaders would silently replace with defaults).
-pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+fn write_atomic_with_mode(path: &Path, contents: &str, mode: Option<u32>) -> std::io::Result<()> {
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".import-tmp");
     let tmp = PathBuf::from(tmp);
-    std::fs::write(&tmp, contents)?;
+    if let Some(m) = mode {
+        use std::io::Write;
+        use std::os::unix::fs::OpenOptionsExt;
+        let _ = std::fs::remove_file(&tmp);
+        let mut f = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(m)
+            .open(&tmp)?;
+        f.write_all(contents.as_bytes())?;
+        f.sync_all()?;
+    } else {
+        std::fs::write(&tmp, contents)?;
+    }
     std::fs::rename(&tmp, path)
+}
+
+/// Write via a temporary file + rename so a crash never leaves a half-written
+/// file (which the loaders would silently replace with defaults).
+pub fn write_atomic(path: &Path, contents: &str) -> std::io::Result<()> {
+    write_atomic_with_mode(path, contents, None)
 }
 
 pub fn apply_plan(plan: &ImportPlan) -> Result<(), String> {
     for (path, text) in &plan.writes {
-        write_atomic(path, text)
+        let mode = if path.file_name().and_then(|n| n.to_str()) == Some("macros.json") {
+            Some(0o600)
+        } else {
+            None
+        };
+        write_atomic_with_mode(path, text, mode)
             .map_err(|e| format!("could not write {}: {}", path.display(), e))?;
     }
     Ok(())
@@ -832,6 +868,65 @@ mod tests {
         assert!(bundle["notes"][0].as_str().unwrap().starts_with("rgb:"));
         // Machine state is never part of a backup.
         assert!(bundle["settings"].get("mux").is_none());
+    }
+
+    #[test]
+    fn macros_section_exports_imports_and_rejects_invalid_data() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let (src, dst) = (tmp_root("macros-src"), tmp_root("macros-dst"));
+        let mut cfg = omen_types::macro_keys::MacroConfig::default();
+        cfg.layers[0][2] = omen_types::macro_keys::MacroBinding::Shortcut {
+            keys: vec!["ctrl".into(), "shift".into(), "m".into()],
+        };
+        let cfg_value = serde_json::to_value(&cfg).expect("serialize config");
+        put(&src, crate::macro_keys::CONFIG_PATH, &cfg_value);
+
+        let m = machine("878A", "Intel i7");
+        let exported = export_bundle(&src, &m, "2.6.2", 1);
+        let exported_json = serde_json::to_string(&exported).expect("serialize bundle");
+
+        // Unsupported machine (no macro_table sysfs node) skips "macros".
+        let err = plan_import(&exported_json, &dst, &m, true).unwrap_err();
+        assert!(err.contains("macros"), "{err}");
+        assert!(err.contains("not supported"), "{err}");
+        assert!(!resolve(&dst, crate::macro_keys::CONFIG_PATH).exists());
+
+        // Supported machine imports "macros" with 0600 permissions.
+        let sysfs_node = resolve(&dst, crate::macro_keys::SYSFS_MACRO_TABLE_PATH);
+        std::fs::create_dir_all(sysfs_node.parent().unwrap()).unwrap();
+        std::fs::write(&sysfs_node, b"").unwrap();
+
+        let plan = roundtrip(&src, &dst, &m, &m, true);
+        assert!(
+            plan.imported.iter().any(|k| k == "macros"),
+            "{:?}",
+            plan.imported
+        );
+        assert!(plan.skipped.is_empty(), "{:?}", plan.skipped);
+        assert_eq!(read(&dst, crate::macro_keys::CONFIG_PATH), cfg_value);
+        let mode = std::fs::metadata(resolve(&dst, crate::macro_keys::CONFIG_PATH))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777;
+        assert_eq!(mode, 0o600);
+
+        let invalid = json!({
+            "version": 1,
+            "layers": [[{"type": "shortcut", "keys": ["notakey"]}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}],
+                       [{"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}, {"type": "default"}]]
+        });
+        let bundle = json!({
+            "format": FORMAT, "version": 1, "machine": { "board_id": "878A", "cpu": "Intel i7" },
+            "settings": { "macros": invalid }
+        });
+        let err = plan_import(&bundle.to_string(), &dst, &m, true).unwrap_err();
+        assert!(err.contains("macros"), "{err}");
+        assert_eq!(read(&dst, crate::macro_keys::CONFIG_PATH), cfg_value);
     }
 
     #[test]

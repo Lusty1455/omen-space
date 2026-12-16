@@ -11,11 +11,17 @@ static RUNTIME: OnceLock<Runtime> = OnceLock::new();
 
 pub fn get_runtime() -> &'static Runtime {
     RUNTIME.get_or_init(|| {
-        tokio::runtime::Builder::new_multi_thread()
+        match tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)
             .enable_all()
             .build()
-            .expect("Failed to build tokio runtime for D-Bus client")
+        {
+            Ok(runtime) => runtime,
+            Err(e) => {
+                eprintln!("[omen-gui] Failed to build tokio runtime for D-Bus client: {e}");
+                std::process::exit(1);
+            }
+        }
     })
 }
 
@@ -624,6 +630,48 @@ pub fn cancel_fan_cleaning_sync() {
             let _ = proxy.cancel_fan_cleaning().await;
         }
     });
+}
+
+// ── Macro Keys wrappers ──────────────────────────────────────────────────────
+
+/// Whether the daemon exposes the EC macro key table (e.g. 88F7 boards).
+pub async fn get_macro_supported() -> bool {
+    let Ok(conn) = get_conn().await else {
+        return false;
+    };
+    let Ok(proxy) = PlatformProxy::new(&conn).await else {
+        return false;
+    };
+    matches!(proxy.get_macro_supported().await, Ok(true))
+}
+
+pub async fn get_macro_config() -> Result<omen_types::macro_keys::MacroConfig, String> {
+    let conn = get_conn().await.map_err(|e| e.to_string())?;
+    let proxy = PlatformProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    let json = proxy
+        .get_macro_config()
+        .await
+        .map_err(settings_error_text)?;
+    serde_json::from_str(&json).map_err(|e| e.to_string())
+}
+
+pub async fn set_macro_config(config: &omen_types::macro_keys::MacroConfig) -> Result<(), String> {
+    let json = serde_json::to_string(config).map_err(|e| e.to_string())?;
+    let conn = get_conn().await.map_err(|e| e.to_string())?;
+    let proxy = PlatformProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    proxy
+        .set_macro_config(&json)
+        .await
+        .map_err(settings_error_text)
+}
+
+pub async fn reset_macro_config() -> Result<(), String> {
+    let conn = get_conn().await.map_err(|e| e.to_string())?;
+    let proxy = PlatformProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    proxy
+        .reset_macro_config()
+        .await
+        .map_err(settings_error_text)
 }
 
 // ── Daemon Status ─────────────────────────────────────────────────────────────
