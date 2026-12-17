@@ -264,12 +264,15 @@ static u8 *hp_wmi_macro_table_cache;
  * (WMI GM 0x0F / 0x17).  GM28[7] is the GPU MUX capability mask, not a
  * macro-key indicator, so explicit board gating is required.
  *
+ * Verified boards: 88F7 (OMEN 17-ck0xxx) and 8BB0 (OMEN 17-cm2xxx).
  * Priority candidate models (17-ck0xxx variants, 17-ck1xxx, 17-ck2xxx,
- * 17-cb, 17-an, OMEN X 17-ap, OMEN X 2S 15-dg) can be tested safely via
- * `hp_wmi.force_macro_keys=1` before adding their board IDs here.
+ * 17-cm2xxx variants, 17-cb, 17-an, OMEN X 17-ap, OMEN X 2S 15-dg) can be
+ * tested safely via `hp_wmi.force_macro_keys=1` before adding their board IDs
+ * here.
  */
 static const char *const omen_macro_key_boards[] = {
 	"88F7",
+	"8BB0",
 };
 
 static bool force_macro_keys;

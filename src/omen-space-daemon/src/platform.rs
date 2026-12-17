@@ -698,12 +698,22 @@ pub(crate) fn build_hwdb_rules_content(prtsc: bool, f1: bool) -> String {
     lines.push(" KEYBOARD_KEY_102=f16".to_string());
     lines.push(" KEYBOARD_KEY_103=f17".to_string());
     lines.push(" KEYBOARD_KEY_104=f18".to_string());
+    // 88F7 (OMEN 17-ck0xxx) and 8BB0 (OMEN 17-cm2xxx), no physical numpad:
+    // EC OFDA macro table only supports standard AT Set 1 scancodes, so
+    // hp-wmi maps P1-P6 to KP1-KP6 (0x4f/0x50/0x51/0x4b/0x4c/0x4d) and we
+    // remap them to F13-F18 strictly on the internal atkbd per verified board.
+    // Keep explicit string-literal pushes below so tests/test_hwdb.py can
+    // statically extract and compile every hwdb record with systemd-hwdb.
     lines.push(String::new());
-    // 88F7 (OMEN 17-ck0xxx, no physical numpad): EC OFDA macro table only
-    // supports standard AT Set 1 scancodes, so hp-wmi maps P1-P6 to KP1-KP6
-    // (0x4f/0x50/0x51/0x4b/0x4c/0x4d) and we remap them to F13-F18 strictly
-    // on the internal atkbd for board 88F7.
     lines.push("evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn88F7:*".to_string());
+    lines.push(" KEYBOARD_KEY_4f=f13".to_string());
+    lines.push(" KEYBOARD_KEY_50=f14".to_string());
+    lines.push(" KEYBOARD_KEY_51=f15".to_string());
+    lines.push(" KEYBOARD_KEY_4b=f16".to_string());
+    lines.push(" KEYBOARD_KEY_4c=f17".to_string());
+    lines.push(" KEYBOARD_KEY_4d=f18".to_string());
+    lines.push(String::new());
+    lines.push("evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn8BB0:*".to_string());
     lines.push(" KEYBOARD_KEY_4f=f13".to_string());
     lines.push(" KEYBOARD_KEY_50=f14".to_string());
     lines.push(" KEYBOARD_KEY_51=f15".to_string());
@@ -1509,20 +1519,28 @@ mod tests {
         assert!(content.contains("KEYBOARD_KEY_104=f18"));
         assert!(content
             .contains("evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:*\n KEYBOARD_KEY_95=f13"));
-        assert!(content.contains(
-            "evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn88F7:*\n KEYBOARD_KEY_4f=f13"
-        ));
-        for (scan, fkey) in [
-            ("4f", "f13"),
-            ("50", "f14"),
-            ("51", "f15"),
-            ("4b", "f16"),
-            ("4c", "f17"),
-            ("4d", "f18"),
-        ] {
-            let expected = format!(" KEYBOARD_KEY_{scan}={fkey}");
-            assert!(content.contains(&expected), "missing {expected}");
+        for board in ["88F7", "8BB0"] {
+            let header =
+                format!("evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn{board}:*");
+            assert!(
+                content.contains(&format!("{header}\n KEYBOARD_KEY_4f=f13")),
+                "missing {board} rule"
+            );
+            for (scan, fkey) in [
+                ("4f", "f13"),
+                ("50", "f14"),
+                ("51", "f15"),
+                ("4b", "f16"),
+                ("4c", "f17"),
+                ("4d", "f18"),
+            ] {
+                let expected = format!(" KEYBOARD_KEY_{scan}={fkey}");
+                assert!(content.contains(&expected), "missing {expected}");
+            }
         }
+        assert!(content.contains(
+            " KEYBOARD_KEY_4d=f18\n\nevdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn8BB0:*"
+        ));
     }
 
     #[test]
@@ -1538,6 +1556,8 @@ mod tests {
         assert!(content.contains(" KEYBOARD_KEY_104=f18"));
         assert!(content.contains(" KEYBOARD_KEY_4f=f13"));
         assert!(content.contains(" KEYBOARD_KEY_4d=f18"));
+        assert!(content.contains(":rn88F7:*"));
+        assert!(content.contains(":rn8BB0:*"));
     }
 
     #[test]

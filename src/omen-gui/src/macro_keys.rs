@@ -106,7 +106,7 @@ fn classify_hardware(board_name: &str, product_name: &str) -> HardwareMatchTier 
     let board = board_name.trim().to_ascii_uppercase();
     let product = product_name.trim().to_ascii_lowercase();
 
-    if board == "88F7" {
+    if matches!(board.as_str(), "88F7" | "8BB0") {
         return HardwareMatchTier::Verified;
     }
     if matches!(board.as_str(), "8A17" | "8A18")
@@ -114,6 +114,8 @@ fn classify_hardware(board_name: &str, product_name: &str) -> HardwareMatchTier 
         || product.contains("17t-ck0")
         || product.contains("17-ck1")
         || product.contains("17t-ck1")
+        || product.contains("17-cm")
+        || product.contains("17t-cm")
     {
         return HardwareMatchTier::PriorityTier1;
     }
@@ -131,7 +133,6 @@ fn classify_hardware(board_name: &str, product_name: &str) -> HardwareMatchTier 
         return HardwareMatchTier::PriorityTier2;
     }
     if product.contains("victus")
-        || product.contains("17-cm")
         || product.contains("17-db")
         || product.contains("15-50")
         || product.contains("15-51")
@@ -1413,6 +1414,7 @@ pub fn build_page() -> gtk::Box {
     {
         let submit_w = submit_btn.downgrade();
         let support_c = support_state.clone();
+        let state_c = state.clone();
         submit_btn.connect_clicked(move |_| {
             let Some(btn) = submit_w.upgrade() else {
                 return;
@@ -1422,6 +1424,14 @@ pub fn build_page() -> gtk::Box {
             let missing = i18n::t("macro_detect_missing");
             let table_label = if snap.macro_table { present } else { missing };
             let hwdb_label = if snap.hwdb { present } else { missing };
+            let binding_count = state_c
+                .config
+                .borrow()
+                .layers
+                .iter()
+                .flatten()
+                .filter(|binding| !matches!(binding, MacroBinding::Default))
+                .count();
             let (title, body) = crate::debug_center::build_macro_hardware_report(
                 &snap.board_name,
                 &snap.product_name,
@@ -1429,7 +1439,7 @@ pub fn build_page() -> gtk::Box {
                 support_c.get(),
                 table_label,
                 hwdb_label,
-                0,
+                binding_count,
             );
             if crate::debug_center::launch_github_issue(&title, &body) {
                 toast(&btn, i18n::t("macro_optin_report_opened"));
@@ -2393,11 +2403,23 @@ mod tests {
             HardwareMatchTier::Verified
         );
         assert_eq!(
+            classify_hardware("8BB0", "OMEN by HP Laptop 17-cm2xxx"),
+            HardwareMatchTier::Verified
+        );
+        assert_eq!(
             classify_hardware("8A17", "OMEN by HP Laptop 17-ck1xxx"),
             HardwareMatchTier::PriorityTier1
         );
         assert_eq!(
             classify_hardware("8999", "OMEN by HP Laptop 17-ck0010nr"),
+            HardwareMatchTier::PriorityTier1
+        );
+        assert_eq!(
+            classify_hardware("8BB1", "OMEN by HP Laptop 17-cm2010nr"),
+            HardwareMatchTier::PriorityTier1
+        );
+        assert_eq!(
+            classify_hardware("8BB2", "OMEN by HP Laptop 17t-cm200"),
             HardwareMatchTier::PriorityTier1
         );
         assert_eq!(
