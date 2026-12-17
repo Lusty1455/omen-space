@@ -702,18 +702,24 @@ pub(crate) fn build_hwdb_rules_content(prtsc: bool, f1: bool) -> String {
     // EC OFDA macro table only supports standard AT Set 1 scancodes, so
     // hp-wmi maps P1-P6 to KP1-KP6 (0x4f/0x50/0x51/0x4b/0x4c/0x4d) and we
     // remap them to F13-F18 strictly on the internal atkbd per verified board.
-    for board in ["88F7", "8BB0"] {
-        lines.push(String::new());
-        lines.push(format!(
-            "evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn{board}:*"
-        ));
-        lines.push(" KEYBOARD_KEY_4f=f13".to_string());
-        lines.push(" KEYBOARD_KEY_50=f14".to_string());
-        lines.push(" KEYBOARD_KEY_51=f15".to_string());
-        lines.push(" KEYBOARD_KEY_4b=f16".to_string());
-        lines.push(" KEYBOARD_KEY_4c=f17".to_string());
-        lines.push(" KEYBOARD_KEY_4d=f18".to_string());
-    }
+    // Keep explicit string-literal pushes below so tests/test_hwdb.py can
+    // statically extract and compile every hwdb record with systemd-hwdb.
+    lines.push(String::new());
+    lines.push("evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn88F7:*".to_string());
+    lines.push(" KEYBOARD_KEY_4f=f13".to_string());
+    lines.push(" KEYBOARD_KEY_50=f14".to_string());
+    lines.push(" KEYBOARD_KEY_51=f15".to_string());
+    lines.push(" KEYBOARD_KEY_4b=f16".to_string());
+    lines.push(" KEYBOARD_KEY_4c=f17".to_string());
+    lines.push(" KEYBOARD_KEY_4d=f18".to_string());
+    lines.push(String::new());
+    lines.push("evdev:atkbd:dmi:bvn*:bvr*:bd*:svnHP*:pn*OMEN*17*:pvr*:rvn*:rn8BB0:*".to_string());
+    lines.push(" KEYBOARD_KEY_4f=f13".to_string());
+    lines.push(" KEYBOARD_KEY_50=f14".to_string());
+    lines.push(" KEYBOARD_KEY_51=f15".to_string());
+    lines.push(" KEYBOARD_KEY_4b=f16".to_string());
+    lines.push(" KEYBOARD_KEY_4c=f17".to_string());
+    lines.push(" KEYBOARD_KEY_4d=f18".to_string());
 
     lines.join("\n") + "\n"
 }
