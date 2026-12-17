@@ -168,10 +168,11 @@ pub(crate) fn build_macro_hardware_report(
          | Custom macro bindings | {binding_count} |\n\
          | hwdb (`90-hp-keyboard-fixes.hwdb`) | {hwdb_label} |\n\n\
          ### Checklist\n\
-         - [ ] Booted with `hp_wmi.force_macro_keys=1`\n\
+         - [ ] Booted with `hp_wmi.force_macro_keys=1` (if board is not yet verified)\n\
          - [ ] `macro_table` sysfs node exists and can be read\n\
          - [ ] hwdb rules applied with `udevadm hwdb --update && udevadm trigger`\n\
-         - [ ] P1-P6 and OMEN key events observed in Debug Center\n"
+         - [ ] Custom macros work when programmed in Macro Keys\n\
+         - [ ] Default P1-P6 / OMEN key events observed in Debug Center (only applies to uncustomized keys on boards with an hwdb remap)\n"
     );
     let title = format!("[Macro Keys] Hardware support report: {board_name}");
     (title, report)

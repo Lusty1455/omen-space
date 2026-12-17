@@ -17,6 +17,7 @@ OMEN Space supports hardware-backed **P1–P6** macro key initialization, live r
 | Series | Representative Models | Verified Board IDs | Notes |
 | --- | --- | --- | --- |
 | **OMEN 17-ck0xxx** (2021, 11th Gen Intel / Cybug) | `17-ck0xxx`, `17t-ck000` | `88F7` | Full 5-layer hardware macro table (`OFDA`), suspend/resume restore, and default `F13`–`F18` mapping verified. |
+| **OMEN 17-cm2xxx** (2023, 13th Gen Intel) | `17-cm2xxx` | `8BB0` | Verified in Issue #537 (BIOS `F.16`); physical P1–P6 keys and the same `OFDA` macro table verified. |
 
 ### 2. Priority Candidates (High Probability — Test with Opt-In Flag)
 
@@ -26,6 +27,7 @@ These models ship with physical left-column P1–P6 keys managed by OMEN Command
 | --- | --- | --- | --- | --- |
 | **Tier 1 (Highest)** | **OMEN 17-ck0xxx** (other variants) | `17-ck0010nr`, `17t-ck000` | Other `17-ck0` boards | Same chassis and firmware generation as `88F7`. |
 | **Tier 1 (Highest)** | **OMEN 17-ck1xxx** (2022, 12th Gen Intel) | `17-ck1021nr`, `17t-ck100` | `8A17`, `8A18` | Same `17-ck` chassis. Per-key RGB (`0461:4E9A`) uses USB HID for lighting, while P1–P6 macros still use EC/WMI. |
+| **Tier 1 (Highest)** | **OMEN 17-cm2xxx** (other variants) | `17-cm2010nr`, `17t-cm200` | Other `17-cm2` boards | Same chassis and firmware generation as `8BB0` (verified in Issue #537). |
 | **Tier 2 (High)** | **OMEN 17-ck2xxx** (2023, 13th Gen Intel) | `17-ck2039TX`, `17t-ck200` | `17-ck2` boards | Physical P1–P6 retained; please verify whether BIOS still accepts `0x20008 / 0x0F / 0x17`. |
 | **Tier 2 (High)** | **OMEN 17-cb0xxx / 1xxx** (2019–2020) | `17-cb0020nr`, `17-cb1070nr`, `17t-cb100` | `8603` | Uses OMEN Command Center / Gaming Hub; default scancodes and `OFDA` layer order need confirmation. |
 | **Tier 2 (High)** | **OMEN X 2S 15-dg0xxx** (2019, Dual-Screen) | `15-dg0010nr`, `15-dg0005TX` | `15-dg0` boards | Managed by OMEN Command Center / Gaming Hub; needs opt-in verification. |
@@ -38,7 +40,7 @@ These models either use a different underlying protocol or do not include a phys
 
 - **Original OMEN 15-5000 / 5100 / 5200 (2014–2015)**: Uses legacy standalone *HP OMEN Control* rather than the modern `0x20008` WMI macro table.
 - **External OMEN USB Keyboards** (e.g., SteelSeries editions, OMEN Sequencer / Spacer): Handled by external USB HID firmware rather than the laptop EC/WMI path.
-- **Models without a physical P1–P6 column**: `OMEN 17-cm`, `OMEN 17-db`, modern `OMEN 15/16`, and `Victus` laptops.
+- **Models without a physical P1–P6 column**: `OMEN 17-db`, modern `OMEN 15/16`, and `Victus` laptops.
 
 > **Have physical P1–P6 keys on one of these or another unlisted model?** You are very welcome to experiment with adapting it yourself (PRs are welcome), or open a report via **Submit Macro Report** with extra logs (`dmesg | grep -i hp_wmi`, `evtest` / `lsusb` output, or ACPI details) so we can try to investigate support together.
 
