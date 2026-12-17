@@ -299,6 +299,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("active_gpu", "当前显卡型号"),
     ("lighting_desc", "自定义键盘与机身灯带的 RGB 颜色和动态灯效。"),
     ("kb_effect_speed", "灯效速度"),
+    ("desktop_rgb_brightness", "亮度"),
     ("effect_static", "静态（纯色常亮）"),
     ("effect_breathing", "呼吸"),
     ("effect_blinking", "闪烁"),

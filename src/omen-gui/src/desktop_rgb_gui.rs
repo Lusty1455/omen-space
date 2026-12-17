@@ -216,7 +216,7 @@ pub fn build_desktop_rgb_card(
         .spacing(6)
         .build();
     let speed_label = gtk::Label::builder()
-        .label("Efekt Hızı")
+        .label(crate::i18n::t("kb_effect_speed"))
         .xalign(0.0)
         .build();
     label_sg.add_widget(&speed_label);
@@ -235,7 +235,10 @@ pub fn build_desktop_rgb_card(
         .orientation(gtk::Orientation::Horizontal)
         .spacing(6)
         .build();
-    let bright_label = gtk::Label::builder().label("Parlaklık").xalign(0.0).build();
+    let bright_label = gtk::Label::builder()
+        .label(crate::i18n::t("desktop_rgb_brightness"))
+        .xalign(0.0)
+        .build();
     label_sg.add_widget(&bright_label);
     bright_box.append(&bright_label);
     let bright_scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, 100.0, 1.0);

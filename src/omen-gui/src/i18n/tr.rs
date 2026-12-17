@@ -300,6 +300,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("active_gpu", "Ekran Kartı Modeli"),
     ("lighting_desc", "Klavye ve lightbar RGB renklerini ve efektlerini özelleştirin."),
     ("kb_effect_speed", "Efekt Hızı"),
+    ("desktop_rgb_brightness", "Parlaklık"),
     ("effect_static", "Statik (Sabit Renk)"),
     ("effect_breathing", "Nefes Alma (Breathing)"),
     ("effect_blinking", "Yanıp Sönme (Blinking)"),

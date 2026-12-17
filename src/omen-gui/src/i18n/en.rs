@@ -300,6 +300,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("active_gpu", "Graphics Card Model"),
     ("lighting_desc", "Customize keyboard and lightbar RGB colors and effects."),
     ("kb_effect_speed", "Effect Speed"),
+    ("desktop_rgb_brightness", "Brightness"),
     ("effect_static", "Static (Solid Color)"),
     ("effect_breathing", "Breathing"),
     ("effect_blinking", "Blinking"),

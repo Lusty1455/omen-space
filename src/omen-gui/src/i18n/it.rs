@@ -300,6 +300,7 @@ pub(super) const ENTRIES: &[(&str, &str)] = &[
     ("active_gpu", "Modello della scheda grafica"),
     ("lighting_desc", "Personalizza colori ed effetti della tastiera e della lightbar."),
     ("kb_effect_speed", "Velocità dell'effetto"),
+    ("desktop_rgb_brightness", "Luminosità"),
     ("effect_static", "Fisso (colore unico)"),
     ("effect_breathing", "Respiro"),
     ("effect_blinking", "Lampeggio"),
