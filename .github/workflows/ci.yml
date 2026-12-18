@@ -76,7 +76,7 @@ jobs:
         run: cargo build --workspace --locked
 
       - name: Report GUI translation coverage
-        run: cargo test -p omen-gui --locked i18n:: -- --nocapture
+        run: 'cargo test -p omen-gui --locked i18n:: -- --nocapture'
 
       - name: Run unit tests
         run: cargo test --workspace --locked
