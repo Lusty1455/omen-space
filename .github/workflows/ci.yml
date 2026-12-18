@@ -64,6 +64,7 @@ jobs:
             libgtk-4-dev \
             libadwaita-1-dev \
             libsystemd-dev \
+            dbus-daemon \
             libdbus-1-dev \
             libudev-dev \
             libhidapi-dev
@@ -79,6 +80,9 @@ jobs:
 
       - name: Run unit tests
         run: cargo test --workspace --locked
+
+      - name: Test CLI against private mock D-Bus
+        run: python3 tools/mock.py check
 
       - name: Run strict Clippy lints
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
@@ -139,3 +143,4 @@ jobs:
         run: |
           python3 tests/test_update_safety.py
           python3 tests/test_hwdb.py
+          python3 tests/test_mock.py
