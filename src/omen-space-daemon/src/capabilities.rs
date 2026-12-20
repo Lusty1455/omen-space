@@ -259,7 +259,8 @@ mod tests {
 mod fan_minimum_tests {
     #[test]
     fn stall_workaround_does_not_change_confirmed_low_speed_boards() {
-        for (board, minimum) in [("8EEF", 89), ("8D41", 50), ("8A17", 50)] {
+        // 8A17 is 67 since #477: its fans top out at 4600 RPM, so 67 is still ~1200 RPM.
+        for (board, minimum) in [("8EEF", 89), ("8D41", 50), ("8A17", 67)] {
             assert_eq!(
                 super::get_known_model(board).unwrap().minimum_manual_pwm,
                 minimum
