@@ -1,0 +1,65 @@
+name: Publish AUR (omen-space-git)
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: aur-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Sync PKGBUILD & .SRCINFO to AUR
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Verify AUR SSH secret is configured
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          if [ -z "$AUR_SSH_PRIVATE_KEY" ]; then
+            echo "::error::Missing repository secret AUR_SSH_PRIVATE_KEY."
+            exit 1
+          fi
+
+      - name: Configure SSH for AUR
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur_ed25519
+          chmod 600 ~/.ssh/aur_ed25519
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts 2>/dev/null
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Clone, update, and push AUR repo
+        env:
+          GIT_SSH_COMMAND: ssh -i ~/.ssh/aur_ed25519 -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes
+        run: |
+          set -euo pipefail
+          trap 'rm -f ~/.ssh/aur_ed25519' EXIT
+
+          git clone ssh://aur@aur.archlinux.org/omen-space-git.git /tmp/aur-repo
+          cp PKGBUILD .SRCINFO omen-space.install /tmp/aur-repo/
+
+          cd /tmp/aur-repo
+          git add PKGBUILD .SRCINFO omen-space.install
+          if git diff --cached --quiet; then
+            echo "AUR package is already up to date."
+            exit 0
+          fi
+
+          PKGVER="$(grep -m1 '^pkgver=' PKGBUILD | cut -d= -f2)"
+          PKGREL="$(grep -m1 '^pkgrel=' PKGBUILD | cut -d= -f2)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "chore: update omen-space-git to ${PKGVER}-${PKGREL}"
+          git push origin master

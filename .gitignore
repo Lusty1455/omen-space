@@ -48,3 +48,11 @@ news.md
 .cce/
 .claude/settings.local.json
 .mcp.json
+
+# SSH / private keys & secrets (never commit)
+id_*
+*.pem
+*.key
+aur_key*
+.env.*
+!.env.example
