@@ -73,6 +73,15 @@ fn toast(widget: &impl IsA<gtk::Widget>, msg: &str) {
     crate::undervolt_trial::toast(widget.root().as_ref(), msg);
 }
 
+fn row_icon(icon_name: &str) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes(["os-settings-row-icon"])
+        .valign(gtk::Align::Center)
+        .build()
+}
+
 pub fn build_group() -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
         .title(i18n::t("priv_title"))
@@ -83,17 +92,22 @@ pub fn build_group() -> adw::PreferencesGroup {
         .title(i18n::t("priv_mode"))
         .subtitle(i18n::t("priv_mode_sub"))
         .build();
+    mode.add_prefix(&row_icon("os-security-symbolic"));
     let camera = adw::SwitchRow::builder()
         .title(i18n::t("priv_camera"))
         .build();
+    camera.add_prefix(&row_icon("os-camera-symbolic"));
     let mic = adw::SwitchRow::builder().title(i18n::t("priv_mic")).build();
+    mic.add_prefix(&row_icon("os-mic-symbolic"));
     let in_use = gtk::Image::builder()
-        .icon_name("camera-web-symbolic")
+        .icon_name("os-camera-symbolic")
         .css_classes(["error"])
         .tooltip_text(i18n::t("priv_camera_in_use_tip"))
+        .valign(gtk::Align::Center)
+        .margin_end(6)
         .visible(false)
         .build();
-    camera.add_prefix(&in_use);
+    camera.add_suffix(&in_use);
     group.add(&mode);
     group.add(&camera);
     group.add(&mic);

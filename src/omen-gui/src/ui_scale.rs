@@ -32,7 +32,7 @@ thread_local! {
     static SCALE: Cell<f64> = const { Cell::new(1.0) };
     static BASE_XFT_DPI: Cell<i32> = const { Cell::new(0) };
     static PROVIDER: RefCell<Option<gtk::CssProvider>> = const { RefCell::new(None) };
-    static WINDOW: RefCell<Option<adw::ApplicationWindow>> = const { RefCell::new(None) };
+    static WINDOW: RefCell<Option<gtk::ApplicationWindow>> = const { RefCell::new(None) };
     static SCALE_SPIN: RefCell<Option<gtk::SpinButton>> = const { RefCell::new(None) };
     static SYNCING_SPIN: Cell<bool> = const { Cell::new(false) };
 }
@@ -47,7 +47,7 @@ fn clamp(factor: f64) -> f64 {
 }
 
 /// Remember the window the zoom applies to and restore the saved factor.
-pub fn init(window: &adw::ApplicationWindow) {
+pub fn init(window: &gtk::ApplicationWindow) {
     WINDOW.with(|w| *w.borrow_mut() = Some(window.clone()));
     let saved = load_saved_scale();
     if (saved - 1.0).abs() > f64::EPSILON {
@@ -209,7 +209,7 @@ fn resize_window(factor: f64) {
 /// window is realized there is no surface to ask, so the first monitor of the
 /// display stands in — enough to keep a factor restored from disk from asking
 /// for a window taller than the screen.
-fn monitor_limits(window: &adw::ApplicationWindow) -> Option<(i32, i32)> {
+fn monitor_limits(window: &gtk::ApplicationWindow) -> Option<(i32, i32)> {
     let display = gtk::gdk::Display::default()?;
     let monitor = if window.is_realized() {
         display.monitor_at_surface(&window.surface())

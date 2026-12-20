@@ -63,6 +63,7 @@ jobs:
             pkg-config \
             libgtk-4-dev \
             libadwaita-1-dev \
+            libglib2.0-dev-bin \
             libsystemd-dev \
             dbus-daemon \
             libdbus-1-dev \

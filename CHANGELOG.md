@@ -8,10 +8,30 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+---
+
+## [2.9.0] - 2026-12-20
+
 ### Added
 - **Upstream Linux `hp-wmi` board & dual-channel `pwm2` sync (`driver/hp-wmi.c`):** Added upstream board entries `88EE` (Victus 16-e0xxx), `8A26` (Victus 16-d1xxx), `8B2F` (Victus 15-fb3xxx), `8BAA` (OMEN 16), `8BB3` (OMEN Transcend 16), `8DD6` (OMEN MAX 16-ak0xxx), `8DE1` (HP Laptop 15-fd1xxx), and `8F1C` (OMEN 16-am2xxx), plus independent second PWM channel (`pwm2`) support alongside `fan1_target`/`fan2_target`.
+- **OMEN Tools, monitoring & translation parity checks (`#543`):** Added automated `i18n::checks::check_gui_translations` key and placeholder parity verification across all 5 locales (`en`, `tr`, `es`, `it`, `zh`).
+- **Dedicated Network sidebar page (`omen-gui`):** Extracted Network out of System Monitor into its own top-level sidebar page.
+- **Clear Security History (`omen-space-daemon`, `omen-gui`, `omen-types`):** Added `Security.ClearHistory` D-Bus method and a header Clear button in Security → Change history.
+- **Segmented pill views & theme-aware RGB Studio (`omen-gui`):** Added top pill switchers for Performance (`General | Undervolt & Power`) and Security (`Protection | Security status | Change history`), plus live light/dark theme-aware keyboard canvas rendering in RGB Studio.
+- **Bundled Remix Icon pack (`omen-gui`, `omen-overlay`):** Replaced distro-dependent system symbolic icons with 63 bundled pure-fill **Remix Icon (Apache-2.0)** SVGs plus `omenspace.png` compiled via `glib-compile-resources` so icons look identical across all distros and themes.
+
+### Changed
+- **OS native window titlebar (`omen-gui`):** Migrated the main window (`gtk::ApplicationWindow`) and modal dialogs (`gtk::Window`) away from forced CSD `adw::HeaderBar` to native OS window decorations, moving the compact brand header and collapse toggle into the top of the sidebar.
+- **Sidebar navigation redesign (`omen-gui`):** Grouped navigation into `CONTROL`, `MONITORING`, and `SYSTEM` sections with a compact 56px centered icon rail when collapsed, and renamed Graphics Control to **MUX Switch**.
+- **Performance & MUX mode cards (`omen-gui`):** Redesigned mode cards with centered animated icons, titles below, hover tooltips for descriptions, compact Fan Control buttons, and an equal-width CPU/GPU/RAM telemetry dock.
+- **Battery & Settings reorganization (`omen-gui`):** Split Power & Battery into a dedicated **Battery** page (with Undervolt moved to Performance's second tab), moved System PM, Battery Eco, and Autostart toggles into Settings, and removed the obsolete Lightbar visibility toggle.
+- **Settings General, Security & Macro Keys polish (`omen-gui`):** Refined Settings → General with uniform prefix icons, inline Theme pill, and single-row keycap hotkey editor; refreshed Security rows and tabs; polished Macro Keys with keycap badges, pill layer tabs, and a streamlined unsupported-hardware report panel.
 
 ### Fixed
+- **Daemon startup & restart resilience (`data/omen-space-daemon.service`, `omen-space-daemon`, `setup.sh`, `PKGBUILD`):** Improved boot/restart stability with systemd/D-Bus initialization retries and fixed daemon startup ordering.
+- **APT build dependency (`setup.sh`):** Installed `libudev-dev` reliably on APT-based distributions so builds do not fail on missing `libudev`.
+- **Updater crash on release notes (`omen-gui`):** Stripped interior NUL (`\0`) bytes from GitHub release text before passing it to GTK to prevent `GStrInteriorNulError` panics.
+- **Security Privacy camera spacing (`omen-gui`):** Moved the camera in-use indicator to row suffix so hidden status icons no longer leave a blank leading gap.
 - **Upstream Linux `hp-wmi` query & teardown safety (`driver/hp-wmi.c`):** Used unsigned `min_t(u32, ...)` bounds in `hp_wmi_perform_query()`, switched `keep_alive_dwork` cleanup to `devm_delayed_work_autocancel()` on Linux `>= 5.13` to avoid unload teardown races, and hid `hwmon` fan/PWM attributes cleanly when WMI reports zero usable fans.
 
 ---

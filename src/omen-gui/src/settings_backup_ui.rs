@@ -8,7 +8,7 @@ use gtk::{gio, glib};
 use libadwaita as adw;
 use omen_types::settings_backup as backup;
 
-pub fn build_group(window: &adw::ApplicationWindow) -> adw::PreferencesGroup {
+pub fn build_group(window: &gtk::ApplicationWindow) -> adw::PreferencesGroup {
     let group = adw::PreferencesGroup::builder()
         .title(i18n::t("backup_group"))
         .description(i18n::t("backup_group_desc"))
@@ -85,7 +85,7 @@ fn json_filter() -> gtk::FileFilter {
     filter
 }
 
-async fn export_flow(window: &adw::ApplicationWindow, row: &adw::ActionRow) {
+async fn export_flow(window: &gtk::ApplicationWindow, row: &adw::ActionRow) {
     let text = match on_runtime(crate::daemon_client::export_settings_async()).await {
         Ok(t) => t,
         Err(e) => return show_message(window, i18n::t("backup_export_failed"), &e),
@@ -126,7 +126,7 @@ async fn export_flow(window: &adw::ApplicationWindow, row: &adw::ActionRow) {
     }
 }
 
-async fn import_flow(window: &adw::ApplicationWindow) {
+async fn import_flow(window: &gtk::ApplicationWindow) {
     let filters = gio::ListStore::new::<gtk::FileFilter>();
     filters.append(&json_filter());
     let dialog = gtk::FileDialog::builder()
@@ -212,7 +212,7 @@ async fn import_flow(window: &adw::ApplicationWindow) {
     show_message(window, i18n::t("backup_imported"), &body);
 }
 
-async fn confirm_import(window: &adw::ApplicationWindow, s: &backup::BundleSummary) -> bool {
+async fn confirm_import(window: &gtk::ApplicationWindow, s: &backup::BundleSummary) -> bool {
     let unknown = "?";
     let mut from = format!(
         "{} ({}) · OMEN Space {}",
@@ -257,7 +257,7 @@ async fn confirm_import(window: &adw::ApplicationWindow, s: &backup::BundleSumma
     dialog.choose_future().await == "import"
 }
 
-fn show_message(window: &adw::ApplicationWindow, heading: &str, body: &str) {
+fn show_message(window: &gtk::ApplicationWindow, heading: &str, body: &str) {
     let dialog = adw::MessageDialog::builder()
         .transient_for(window)
         .modal(true)

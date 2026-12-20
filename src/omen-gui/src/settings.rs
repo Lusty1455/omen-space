@@ -14,11 +14,13 @@ settings.rs — Clean application & daemon configuration
 
 pub(crate) type SettingsTabSwitcher = Rc<dyn Fn(&str)>;
 
+fn format_managed_by_subtitle(template: &str, manager: &str) -> String {
+    template.replace("{manager}", manager)
+}
+
 pub(crate) fn build_page(
-    window: &adw::ApplicationWindow,
+    window: &gtk::ApplicationWindow,
     on_lang_changed: Option<Rc<dyn Fn()>>,
-    lb_group_opt: Option<adw::PreferencesGroup>,
-    lb_preview_group_opt: Option<adw::PreferencesGroup>,
     initial_tab: &str,
     on_update_state_changed: Option<Rc<dyn Fn(Option<crate::updater::RemoteUpdateCheck>)>>,
 ) -> (gtk::Box, SettingsTabSwitcher) {
@@ -89,8 +91,7 @@ pub(crate) fn build_page(
         .vhomogeneous(false)
         .build();
 
-    let general_page =
-        build_general_page(window, on_lang_changed, lb_group_opt, lb_preview_group_opt);
+    let general_page = build_general_page(window, on_lang_changed);
     let updates_container = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .build();
@@ -189,10 +190,8 @@ pub(crate) fn build_page(
 }
 
 fn build_general_page(
-    window: &adw::ApplicationWindow,
+    window: &gtk::ApplicationWindow,
     on_lang_changed: Option<Rc<dyn Fn()>>,
-    lb_group_opt: Option<adw::PreferencesGroup>,
-    lb_preview_group_opt: Option<adw::PreferencesGroup>,
 ) -> gtk::Box {
     let mut init_hb = 30.0;
     let mut init_auto = true;
@@ -201,7 +200,6 @@ fn build_general_page(
     let mut init_thermal_prot = true;
     let mut init_zone_override = 0u32;
     let mut init_appearance_mode = 0u32;
-    let mut init_lightbar = true;
     let mut init_hotkey = HotkeySpec::default();
 
     let specs = crate::daemon_client::get_hardware_specs_sync();
@@ -231,9 +229,6 @@ fn build_general_page(
                 if let Some(am) = json.get("appearance_mode").and_then(|v| v.as_u64()) {
                     init_appearance_mode = am as u32;
                 }
-                if let Some(lb) = json.get("lightbar_enabled").and_then(|v| v.as_bool()) {
-                    init_lightbar = lb;
-                }
                 init_hotkey = HotkeySpec::from_settings(&json);
             }
         }
@@ -244,54 +239,93 @@ fn build_general_page(
         .spacing(16)
         .build();
 
+    let make_row_icon = |icon_name: &str| -> gtk::Image {
+        gtk::Image::builder()
+            .icon_name(icon_name)
+            .pixel_size(18)
+            .css_classes(["os-settings-row-icon"])
+            .valign(gtk::Align::Center)
+            .build()
+    };
+
     // ── 1. Appearance & Language ──────────────────────────────
     let app_lang_group = adw::PreferencesGroup::builder()
         .title(i18n::t("appearance_and_lang"))
         .build();
 
-    let appearance_model = gtk::StringList::new(&[
-        i18n::t("theme_auto"),
-        i18n::t("theme_light"),
-        i18n::t("theme_dark"),
-    ]);
-    let appearance_row = adw::ComboRow::builder()
+    let appearance_row = adw::ActionRow::builder()
         .title(i18n::t("appearance_mode"))
         .subtitle(i18n::t("appearance_mode_sub"))
-        .model(&appearance_model)
-        .selected(init_appearance_mode)
         .build();
+    appearance_row.add_prefix(&make_row_icon("os-moon-symbolic"));
 
-    appearance_row.connect_selected_notify(|row| {
-        let idx = row.selected();
-        let scheme = match idx {
-            1 => adw::ColorScheme::ForceLight,
-            2 => adw::ColorScheme::ForceDark,
-            _ => adw::ColorScheme::Default,
-        };
-        adw::StyleManager::default().set_color_scheme(scheme);
+    let theme_pill = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(2)
+        .css_classes(["curve-pill"])
+        .valign(gtk::Align::Center)
+        .build();
+    let btn_theme_auto = gtk::ToggleButton::builder()
+        .label(i18n::t("theme_auto"))
+        .css_classes(["curve-pill-btn"])
+        .active(init_appearance_mode == 0)
+        .build();
+    let btn_theme_light = gtk::ToggleButton::builder()
+        .label(i18n::t("theme_light"))
+        .css_classes(["curve-pill-btn"])
+        .group(&btn_theme_auto)
+        .active(init_appearance_mode == 1)
+        .build();
+    let btn_theme_dark = gtk::ToggleButton::builder()
+        .label(i18n::t("theme_dark"))
+        .css_classes(["curve-pill-btn"])
+        .group(&btn_theme_auto)
+        .active(init_appearance_mode == 2)
+        .build();
+    theme_pill.append(&btn_theme_auto);
+    theme_pill.append(&btn_theme_light);
+    theme_pill.append(&btn_theme_dark);
 
-        if let Ok(home) = std::env::var("HOME") {
-            let dir = format!("{}/.config/omenspace", home);
-            let _ = std::fs::create_dir_all(&dir);
-            let path = format!("{}/settings.json", dir);
-            let mut json = serde_json::json!({});
-            if let Ok(js) = std::fs::read_to_string(&path) {
-                if let Ok(j) = serde_json::from_str::<serde_json::Value>(&js) {
-                    json = j;
-                }
+    let wire_theme = |btn: &gtk::ToggleButton, idx: u32, scheme: adw::ColorScheme| {
+        btn.connect_toggled(move |b| {
+            if !b.is_active() {
+                return;
             }
-            json["appearance_mode"] = serde_json::json!(idx);
-            let _ = std::fs::write(
-                &path,
-                serde_json::to_string_pretty(&json).unwrap_or_default(),
-            );
-        }
-    });
+            adw::StyleManager::default().set_color_scheme(scheme);
+            if let Ok(home) = std::env::var("HOME") {
+                let dir = format!("{}/.config/omenspace", home);
+                let _ = std::fs::create_dir_all(&dir);
+                let path = format!("{}/settings.json", dir);
+                let mut json = serde_json::json!({});
+                if let Ok(js) = std::fs::read_to_string(&path) {
+                    if let Ok(j) = serde_json::from_str::<serde_json::Value>(&js) {
+                        json = j;
+                    }
+                }
+                json["appearance_mode"] = serde_json::json!(idx);
+                let _ = std::fs::write(
+                    &path,
+                    serde_json::to_string_pretty(&json).unwrap_or_default(),
+                );
+            }
+        });
+    };
+    wire_theme(&btn_theme_auto, 0, adw::ColorScheme::Default);
+    wire_theme(&btn_theme_light, 1, adw::ColorScheme::ForceLight);
+    wire_theme(&btn_theme_dark, 2, adw::ColorScheme::ForceDark);
+
+    appearance_row.add_suffix(&theme_pill);
     app_lang_group.add(&appearance_row);
 
     let scale_row = adw::ActionRow::builder()
         .title(i18n::t("ui_scale"))
         .subtitle(i18n::t("ui_scale_sub"))
+        .build();
+    scale_row.add_prefix(&make_row_icon("os-zoom-symbolic"));
+    let scale_suffix = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk::Align::Center)
         .build();
     let scale_spin = gtk::SpinButton::with_range(
         crate::ui_scale::MIN_SCALE * 100.0,
@@ -306,13 +340,22 @@ fn build_general_page(
         }
         crate::ui_scale::apply(spin.value() / 100.0);
     });
-    scale_row.add_suffix(&scale_spin);
+    scale_suffix.append(&scale_spin);
+    scale_suffix.append(
+        &gtk::Label::builder()
+            .label("%")
+            .css_classes(["os-section-desc"])
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    scale_row.add_suffix(&scale_suffix);
     app_lang_group.add(&scale_row);
 
     let lang_row = adw::ComboRow::builder()
         .title(i18n::t("language_row_title"))
         .subtitle(i18n::t("language_row_sub"))
         .build();
+    lang_row.add_prefix(&make_row_icon("os-languages-symbolic"));
     let lang_model = gtk::StringList::new(&[
         Language::Auto.display_name(),
         Language::Tr.display_name(),
@@ -339,10 +382,184 @@ fn build_general_page(
     app_lang_group.add(&lang_row);
     page.append(&app_lang_group);
 
-    // ── 2. Hardware Configuration ─────────────────────────────
+    // ── 2. Performance, Startup & Thermal Behavior ────────────
+    let perf_group = adw::PreferencesGroup::builder()
+        .title(i18n::t("perf_behavior"))
+        .build();
+
+    let autostart_row = adw::SwitchRow::builder()
+        .title(i18n::t("autostart"))
+        .subtitle(i18n::t("autostart_sub"))
+        .build();
+    autostart_row.add_prefix(&make_row_icon("os-play-symbolic"));
+    autostart_row.set_active(init_auto);
+    perf_group.add(&autostart_row);
+
+    let startup_mode_row = adw::ComboRow::builder()
+        .title(i18n::t("startup_profile"))
+        .subtitle(i18n::t("startup_profile_sub"))
+        .build();
+    startup_mode_row.add_prefix(&make_row_icon("os-performance-symbolic"));
+    let mode_model = gtk::StringList::new(&[
+        i18n::t("last_used"),
+        i18n::t("mode_eco"),
+        i18n::t("mode_balanced"),
+        i18n::t("mode_performance"),
+    ]);
+    startup_mode_row.set_model(Some(&mode_model));
+    startup_mode_row.set_selected(init_startup_profile);
+    perf_group.add(&startup_mode_row);
+
+    let sys_sync_row = adw::SwitchRow::builder()
+        .title(i18n::t("perf_sys_sync_title"))
+        .subtitle(i18n::t("perf_sys_sync_sub"))
+        .active(true)
+        .build();
+    sys_sync_row.add_prefix(&make_row_icon("os-refresh-symbolic"));
+    perf_group.add(&sys_sync_row);
+
+    let bat_sync_row = adw::SwitchRow::builder()
+        .title(i18n::t("perf_bat_sync_title"))
+        .subtitle(i18n::t("perf_bat_sync_sub"))
+        .active(false)
+        .visible(!specs.battery_spec.is_empty())
+        .build();
+    bat_sync_row.add_prefix(&make_row_icon("os-battery-symbolic"));
+    perf_group.add(&bat_sync_row);
+
+    let syncing_power_sync = Rc::new(std::cell::Cell::new(false));
+    {
+        let st = syncing_power_sync.clone();
+        sys_sync_row.connect_active_notify(move |row| {
+            if !st.get() {
+                crate::daemon_client::set_system_power_sync_sync(row.is_active());
+            }
+        });
+    }
+    {
+        let st = syncing_power_sync.clone();
+        bat_sync_row.connect_active_notify(move |row| {
+            if !st.get() {
+                crate::daemon_client::set_ac_auto_switch_sync(row.is_active());
+            }
+        });
+    }
+    let refresh_power_sync = {
+        let sys_row = sys_sync_row.clone();
+        let bat_row = bat_sync_row.clone();
+        let st = syncing_power_sync.clone();
+        Rc::new(move || {
+            let sys_row = sys_row.clone();
+            let bat_row = bat_row.clone();
+            let st = st.clone();
+            glib::spawn_future_local(async move {
+                if let Ok(raw) = crate::daemon_client::get_power_profile_raw_async().await {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
+                        let sys_sync = val
+                            .get("system_power_sync")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(true);
+                        let bat_sync = val
+                            .get("ac_auto_switch")
+                            .and_then(|v| v.as_bool())
+                            .unwrap_or(false);
+                        let ext_mgr = val
+                            .get("external_power_manager")
+                            .and_then(|v| v.as_str())
+                            .filter(|m| !m.trim().is_empty());
+
+                        st.set(true);
+                        match ext_mgr {
+                            Some(mgr) => {
+                                if sys_row.is_active() {
+                                    sys_row.set_active(false);
+                                }
+                                sys_row.set_sensitive(false);
+                                sys_row.set_subtitle(&format_managed_by_subtitle(
+                                    i18n::t("perf_sys_managed_by"),
+                                    mgr,
+                                ));
+                            }
+                            None => {
+                                sys_row.set_sensitive(true);
+                                sys_row.set_subtitle(i18n::t("perf_sys_sync_sub"));
+                                if sys_row.is_active() != sys_sync {
+                                    sys_row.set_active(sys_sync);
+                                }
+                            }
+                        }
+                        if bat_row.is_active() != bat_sync {
+                            bat_row.set_active(bat_sync);
+                        }
+                        st.set(false);
+                    }
+                }
+            });
+        })
+    };
+    refresh_power_sync();
+    {
+        let refresh = refresh_power_sync.clone();
+        page.connect_map(move |_| {
+            refresh();
+        });
+    }
+
+    let thermal_row = adw::SwitchRow::builder()
+        .title(i18n::t("thermal_alerts"))
+        .subtitle(i18n::t("thermal_alerts_sub"))
+        .build();
+    thermal_row.add_prefix(&make_row_icon("os-warning-symbolic"));
+    thermal_row.set_active(init_thermal_alerts);
+    perf_group.add(&thermal_row);
+
+    let thermal_prot_row = adw::SwitchRow::builder()
+        .title(i18n::t("thermal_prot_title"))
+        .subtitle(i18n::t("thermal_prot_sub"))
+        .build();
+    thermal_prot_row.add_prefix(&make_row_icon("os-security-symbolic"));
+    thermal_prot_row.set_active(init_thermal_prot);
+    perf_group.add(&thermal_prot_row);
+
+    page.append(&perf_group);
+
+    // ── 3. Controls & Hardware ────────────────────────────────
+    let hotkey_spec = Rc::new(RefCell::new(init_hotkey));
+
     let hw_group = adw::PreferencesGroup::builder()
         .title(i18n::t("hw_config_group"))
         .build();
+
+    let hotkey_row = adw::ActionRow::builder()
+        .title(i18n::t("overlay_hotkey_title"))
+        .subtitle(i18n::t("overlay_hotkey_sub"))
+        .build();
+    hotkey_row.add_prefix(&make_row_icon("os-keyboard-symbolic"));
+    let hotkey_suffix = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk::Align::Center)
+        .build();
+    let hotkey_value = gtk::Label::builder()
+        .label(hotkey_spec.borrow().display())
+        .css_classes(["os-keycap-badge", "os-mono"])
+        .valign(gtk::Align::Center)
+        .build();
+    let record_btn = gtk::Button::builder()
+        .label(i18n::t("overlay_hotkey_record_btn"))
+        .valign(gtk::Align::Center)
+        .build();
+    let reset_btn = gtk::Button::builder()
+        .icon_name("os-undo-symbolic")
+        .css_classes(["flat"])
+        .tooltip_text(i18n::t("overlay_hotkey_reset"))
+        .valign(gtk::Align::Center)
+        .build();
+    hotkey_suffix.append(&hotkey_value);
+    hotkey_suffix.append(&record_btn);
+    hotkey_suffix.append(&reset_btn);
+    hotkey_row.add_suffix(&hotkey_suffix);
+    hw_group.add(&hotkey_row);
 
     let zone_override_model = gtk::StringList::new(&[
         i18n::t("auto_detect_recommended"),
@@ -357,89 +574,12 @@ fn build_general_page(
         .model(&zone_override_model)
         .selected(init_zone_override)
         .build();
+    zone_override_row.add_prefix(&make_row_icon("os-lighting-symbolic"));
     hw_group.add(&zone_override_row);
-
-    let lightbar_row = adw::SwitchRow::builder()
-        .title(i18n::t("lightbar_wmi_toggle"))
-        .subtitle(i18n::t("lightbar_wmi_toggle_sub"))
-        .build();
-    lightbar_row.set_active(init_lightbar);
-    hw_group.add(&lightbar_row);
 
     page.append(&hw_group);
 
-    // ── 3. Performance & Thermal Behavior ─────────────────────
-    let perf_group = adw::PreferencesGroup::builder()
-        .title(i18n::t("perf_behavior"))
-        .build();
-
-    let startup_mode_row = adw::ComboRow::builder()
-        .title(i18n::t("startup_profile"))
-        .subtitle(i18n::t("startup_profile_sub"))
-        .build();
-    let mode_model = gtk::StringList::new(&[
-        i18n::t("last_used"),
-        i18n::t("mode_eco"),
-        i18n::t("mode_balanced"),
-        i18n::t("mode_performance"),
-    ]);
-    startup_mode_row.set_model(Some(&mode_model));
-    startup_mode_row.set_selected(init_startup_profile);
-    perf_group.add(&startup_mode_row);
-
-    let thermal_row = adw::SwitchRow::builder()
-        .title(i18n::t("thermal_alerts"))
-        .subtitle(i18n::t("thermal_alerts_sub"))
-        .build();
-    thermal_row.set_active(init_thermal_alerts);
-    perf_group.add(&thermal_row);
-
-    let thermal_prot_row = adw::SwitchRow::builder()
-        .title(i18n::t("thermal_prot_title"))
-        .subtitle(i18n::t("thermal_prot_sub"))
-        .build();
-    thermal_prot_row.set_active(init_thermal_prot);
-    perf_group.add(&thermal_prot_row);
-
-    page.append(&perf_group);
-
-    // ── 4. Quick HUD Hotkey ───────────────────────────────────
-    let hotkey_spec = Rc::new(RefCell::new(init_hotkey));
-
-    let hotkey_group = adw::PreferencesGroup::builder()
-        .title(i18n::t("overlay_hotkey_group"))
-        .build();
-
-    let hotkey_row = adw::ActionRow::builder()
-        .title(i18n::t("overlay_hotkey_title"))
-        .subtitle(i18n::t("overlay_hotkey_sub"))
-        .build();
-    let hotkey_value = gtk::Label::builder()
-        .label(hotkey_spec.borrow().display())
-        .css_classes(["os-section-desc"])
-        .valign(gtk::Align::Center)
-        .build();
-    hotkey_row.add_suffix(&hotkey_value);
-    let record_btn = gtk::Button::builder()
-        .label(i18n::t("overlay_hotkey_record_btn"))
-        .valign(gtk::Align::Center)
-        .build();
-    hotkey_row.add_suffix(&record_btn);
-    hotkey_group.add(&hotkey_row);
-
-    let reset_row = adw::ActionRow::builder()
-        .title(i18n::t("overlay_hotkey_reset"))
-        .build();
-    let reset_btn = gtk::Button::builder()
-        .icon_name("edit-undo-symbolic")
-        .tooltip_text(i18n::t("overlay_hotkey_reset"))
-        .valign(gtk::Align::Center)
-        .build();
-    reset_row.add_suffix(&reset_btn);
-    hotkey_group.add(&reset_row);
-    page.append(&hotkey_group);
-
-    // ── 5. Daemon & Service ───────────────────────────────────
+    // ── 4. Daemon & Service ───────────────────────────────────
     let daemon_alive = crate::daemon_client::ping_daemon_sync();
 
     let daemon_group = adw::PreferencesGroup::builder()
@@ -450,6 +590,7 @@ fn build_general_page(
         .title(i18n::t("daemon_status"))
         .subtitle(i18n::t("daemon_status_sub"))
         .build();
+    daemon_row.add_prefix(&make_row_icon("os-server-symbolic"));
     let status_badge = gtk::Label::builder()
         .label(if daemon_alive {
             i18n::t("connected")
@@ -470,10 +611,24 @@ fn build_general_page(
         .title(i18n::t("heartbeat_interval"))
         .subtitle(i18n::t("heartbeat_sub"))
         .build();
+    heartbeat_row.add_prefix(&make_row_icon("os-clock-symbolic"));
+    let hb_suffix = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk::Align::Center)
+        .build();
     let hb_spin = gtk::SpinButton::with_range(5.0, 120.0, 5.0);
     hb_spin.set_value(init_hb);
     hb_spin.set_valign(gtk::Align::Center);
-    heartbeat_row.add_suffix(&hb_spin);
+    hb_suffix.append(&hb_spin);
+    hb_suffix.append(
+        &gtk::Label::builder()
+            .label("s")
+            .css_classes(["os-section-desc"])
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    heartbeat_row.add_suffix(&hb_suffix);
     daemon_group.add(&heartbeat_row);
 
     {
@@ -520,13 +675,6 @@ fn build_general_page(
         });
     }
 
-    let autostart_row = adw::SwitchRow::builder()
-        .title(i18n::t("autostart"))
-        .subtitle(i18n::t("autostart_sub"))
-        .build();
-    autostart_row.set_active(init_auto);
-    daemon_group.add(&autostart_row);
-
     page.append(&daemon_group);
 
     // ── Settings Persistence Wiring ───────────────────────────
@@ -536,7 +684,6 @@ fn build_general_page(
     let thm_row_clone = thermal_row.clone();
     let thm_prot_clone = thermal_prot_row.clone();
     let zone_row_clone = zone_override_row.clone();
-    let lb_row_clone = lightbar_row.clone();
     let hk_spec_clone = hotkey_spec.clone();
 
     let save_settings = move || {
@@ -546,7 +693,6 @@ fn build_general_page(
         let ta = thm_row_clone.is_active();
         let tp = thm_prot_clone.is_active();
         let zo = zone_row_clone.selected();
-        let lb = lb_row_clone.is_active();
         if let Ok(home) = std::env::var("HOME") {
             let dir = format!("{}/.config/omenspace", home);
             let _ = std::fs::create_dir_all(&dir);
@@ -563,7 +709,6 @@ fn build_general_page(
             json["thermal_alerts"] = serde_json::json!(ta);
             json["thermal_protection"] = serde_json::json!(tp);
             json["zone_override"] = serde_json::json!(zo);
-            json["lightbar_enabled"] = serde_json::json!(lb);
             hk_spec_clone.borrow().write_settings(&mut json);
             let _ = std::fs::write(
                 path,
@@ -657,58 +802,111 @@ fn build_general_page(
         }
     });
 
-    let s7 = save_settings_rc.clone();
-    lightbar_row.connect_active_notify(move |r| {
-        s7();
-        let is_active = r.is_active();
-        if let Some(grp) = &lb_group_opt {
-            grp.set_visible(is_active);
-        }
-        if let Some(pgrp) = &lb_preview_group_opt {
-            pgrp.set_visible(is_active);
-        }
-    });
-
     page.append(&crate::settings_backup_ui::build_group(window));
 
-    // ── 5. About OmenSpace ────────────────────────────────────
-    let about_group = adw::PreferencesGroup::builder()
-        .title(i18n::t("about_group"))
+    // ── 5. Compact About Card ─────────────────────────────────
+    let about_card = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .css_classes(["os-panel"])
         .build();
 
-    let version_str = format!("v{}", env!("CARGO_PKG_VERSION"));
-    let kernel_str = format!("Linux {}", specs.kernel_version);
-
-    let about_items = [
-        (i18n::t("version"), version_str.as_str()),
-        (i18n::t("device"), specs.product_name.as_str()),
-        (i18n::t("kernel"), kernel_str.as_str()),
-        (i18n::t("daemon_socket"), "D-Bus: org.hp.omen (System Bus)"),
-    ];
-
-    for (title, val) in about_items {
-        let row = adw::ActionRow::builder().title(title).build();
-        row.add_suffix(
-            &gtk::Label::builder()
-                .label(val)
-                .css_classes(["os-section-desc"])
-                .valign(gtk::Align::Center)
+    let about_top = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(10)
+        .valign(gtk::Align::Center)
+        .build();
+    about_top.append(
+        &gtk::Image::builder()
+            .icon_name("omenspace")
+            .pixel_size(26)
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    about_top.append(
+        &gtk::Label::builder()
+            .label("OMEN Space")
+            .css_classes(["os-panel-title"])
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    about_top.append(
+        &gtk::Label::builder()
+            .label(format!("v{}", env!("CARGO_PKG_VERSION")))
+            .css_classes(["badge-accent"])
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    let about_spacer = gtk::Box::builder().hexpand(true).build();
+    about_top.append(&about_spacer);
+    let dev_name = specs.product_name.trim();
+    if !dev_name.is_empty() && dev_name != "HP Device" {
+        let dev_pill = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(6)
+            .css_classes(["os-device-pill"])
+            .valign(gtk::Align::Center)
+            .build();
+        dev_pill.append(
+            &gtk::Image::builder()
+                .icon_name("os-computer-symbolic")
+                .pixel_size(13)
+                .css_classes(["os-device-pill-icon"])
                 .build(),
         );
-        about_group.add(&row);
+        dev_pill.append(
+            &gtk::Label::builder()
+                .label(dev_name)
+                .css_classes(["os-device-pill-text"])
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build(),
+        );
+        about_top.append(&dev_pill);
     }
-    page.append(&about_group);
+    about_card.append(&about_top);
+    about_card.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+
+    let kernel_str = format!("Linux {}", specs.kernel_version);
+    let meta_row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(18)
+        .build();
+    for (k, v) in [
+        (i18n::t("kernel"), kernel_str.as_str()),
+        (i18n::t("daemon_socket"), "D-Bus: org.hp.omen (System Bus)"),
+    ] {
+        let item = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(6)
+            .build();
+        item.append(
+            &gtk::Label::builder()
+                .label(k)
+                .css_classes(["os-hw-meta-key"])
+                .build(),
+        );
+        item.append(
+            &gtk::Label::builder()
+                .label(v)
+                .css_classes(["os-hw-meta-val", "os-mono"])
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build(),
+        );
+        meta_row.append(&item);
+    }
+    about_card.append(&meta_row);
+    page.append(&about_card);
 
     page
 }
 
 /// Modal recorder: the next non-modifier key press becomes the new hotkey.
 fn open_hotkey_dialog(
-    parent: &adw::ApplicationWindow,
+    parent: &gtk::ApplicationWindow,
     current: &str,
     on_save: Rc<dyn Fn(HotkeySpec)>,
 ) {
-    let dialog = adw::Window::builder()
+    let dialog = gtk::Window::builder()
         .title(i18n::t("overlay_hotkey_record_btn"))
         .transient_for(parent)
         .modal(true)
@@ -756,7 +954,7 @@ fn open_hotkey_dialog(
     buttons.append(&cancel_btn);
     content.append(&buttons);
 
-    dialog.set_content(Some(&content));
+    dialog.set_child(Some(&content));
     content.set_focusable(true);
 
     let controller = gtk::EventControllerKey::new();
@@ -908,5 +1106,28 @@ fn prettify_key_label(keyval: gdk::Key) -> String {
         _ if name.len() == 1 => name.to_uppercase(),
         _ if name.starts_with("XF86") => name.trim_start_matches("XF86").to_string(),
         _ => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn managed_by_subtitle_substitutes_active_power_manager() {
+        assert_eq!(
+            format_managed_by_subtitle(
+                "System power management is controlled by {manager}.",
+                "TLP"
+            ),
+            "System power management is controlled by TLP."
+        );
+        assert_eq!(
+            format_managed_by_subtitle(
+                "Sistem güç yönetimi {manager} tarafından yönetilmektedir.",
+                "auto-cpufreq"
+            ),
+            "Sistem güç yönetimi auto-cpufreq tarafından yönetilmektedir."
+        );
     }
 }

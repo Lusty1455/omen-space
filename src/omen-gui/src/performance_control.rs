@@ -6,32 +6,6 @@ use std::rc::Rc;
 use crate::daemon_client;
 use crate::i18n;
 
-fn format_managed_by_subtitle(template: &str, manager: &str) -> String {
-    template.replace("{manager}", manager)
-}
-
-/// Builds a concise, human-readable one-line hardware identity string for the Performance header.
-fn format_hardware_subtitle(specs: &omen_types::HardwareSpecs) -> String {
-    let mut parts: Vec<String> = Vec::new();
-    let product = specs.product_name.trim();
-    if !product.is_empty() && product != "HP Device" {
-        parts.push(product.to_string());
-    }
-    let cpu = specs.cpu_spec.split('·').next().unwrap_or("").trim();
-    if !cpu.is_empty() && cpu != "Unknown CPU" {
-        parts.push(cpu.to_string());
-    }
-    let gpu = specs.gpu_spec.split('·').next().unwrap_or("").trim();
-    if !gpu.is_empty() && gpu != "Unknown GPU" {
-        parts.push(gpu.to_string());
-    }
-    if parts.is_empty() {
-        i18n::t("system_profiles_desc").to_string()
-    } else {
-        parts.join("  ·  ")
-    }
-}
-
 pub fn build_page() -> gtk::Box {
     let page = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -45,7 +19,7 @@ pub fn build_page() -> gtk::Box {
     let header_row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
-        .margin_bottom(22)
+        .margin_bottom(20)
         .build();
 
     let title_col = gtk::Box::builder()
@@ -62,131 +36,131 @@ pub fn build_page() -> gtk::Box {
             .build(),
     );
 
-    let hw_subtitle = format_hardware_subtitle(&specs);
-    title_col.append(
-        &gtk::Label::builder()
-            .label(&hw_subtitle)
-            .css_classes(["os-section-desc"])
+    let model_name = specs.product_name.trim();
+    if !model_name.is_empty() && model_name != "HP Device" {
+        let model_pill = gtk::Box::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .spacing(6)
             .halign(gtk::Align::Start)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .tooltip_text(&hw_subtitle)
-            .build(),
-    );
+            .css_classes(["os-device-pill"])
+            .build();
+        model_pill.append(
+            &gtk::Image::builder()
+                .icon_name("os-computer-symbolic")
+                .pixel_size(13)
+                .css_classes(["os-device-pill-icon"])
+                .build(),
+        );
+        model_pill.append(
+            &gtk::Label::builder()
+                .label(model_name)
+                .css_classes(["os-device-pill-text"])
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build(),
+        );
+        title_col.append(&model_pill);
+    }
     header_row.append(&title_col);
 
-    // Daemon live status pill
-    let daemon_pill = gtk::Box::builder()
+    // ── Section Switcher (General | Undervolt & Power) ────────────────────────
+    let tab_pill = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
-        .css_classes(["daemon-pill"])
+        .spacing(2)
+        .css_classes(["curve-pill"])
         .valign(gtk::Align::Center)
         .build();
-    let daemon_dot = gtk::Label::builder().label("●").build();
-    let daemon_text = gtk::Label::builder()
-        .label(i18n::t("daemon_label"))
-        .css_classes(["daemon-pill-text"])
+    let btn_general = gtk::ToggleButton::builder()
+        .label(i18n::t("perf_tab_general"))
+        .css_classes(["curve-pill-btn"])
+        .active(true)
         .build();
-    daemon_pill.append(&daemon_dot);
-    daemon_pill.append(&daemon_text);
-    header_row.append(&daemon_pill);
+    let btn_tuning = gtk::ToggleButton::builder()
+        .label(i18n::t("perf_tab_tuning"))
+        .css_classes(["curve-pill-btn"])
+        .group(&btn_general)
+        .build();
+    tab_pill.append(&btn_general);
+    tab_pill.append(&btn_tuning);
+    header_row.append(&tab_pill);
     page.append(&header_row);
 
+    let perf_stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .build();
+    let general_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(0)
+        .build();
+    let tuning_container = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(0)
+        .build();
+    perf_stack.add_named(&general_box, Some("general"));
+    perf_stack.add_named(&tuning_container, Some("tuning"));
+    perf_stack.set_visible_child_name("general");
+    page.append(&perf_stack);
+
+    let tuning_built = Rc::new(std::cell::Cell::new(false));
     {
-        let dot = daemon_dot.clone();
-        daemon_client::subscribe_daemon_status(move |status| {
-            use crate::daemon_client::DaemonStatus;
-            if status == DaemonStatus::Online {
-                dot.remove_css_class("daemon-dot-off");
-                dot.add_css_class("daemon-dot-on");
-            } else {
-                dot.remove_css_class("daemon-dot-on");
-                dot.add_css_class("daemon-dot-off");
+        let st = perf_stack.downgrade();
+        btn_general.connect_toggled(move |b| {
+            if b.is_active() {
+                if let Some(st) = st.upgrade() {
+                    st.set_visible_child_name("general");
+                }
+            }
+        });
+    }
+    {
+        let st = perf_stack.downgrade();
+        let cont = tuning_container.downgrade();
+        let built = tuning_built.clone();
+        btn_tuning.connect_toggled(move |b| {
+            if b.is_active() {
+                if !built.get() {
+                    if let Some(cont) = cont.upgrade() {
+                        cont.append(&crate::undervolt::build_tuning_page());
+                        built.set(true);
+                    }
+                }
+                if let Some(st) = st.upgrade() {
+                    st.set_visible_child_name("tuning");
+                }
             }
         });
     }
 
     // ── Section 1: Performance Modes ──────────────────────────────────────────
     let perf_header = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(8)
-        .margin_bottom(10)
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(3)
+        .margin_bottom(12)
         .build();
     perf_header.append(
         &gtk::Label::builder()
             .label(i18n::t("perf_modes_heading"))
             .css_classes(["os-section-header"])
             .halign(gtk::Align::Start)
-            .valign(gtk::Align::Center)
-            .hexpand(true)
             .build(),
     );
-
-    let sys_sync_btn = gtk::ToggleButton::builder()
-        .css_classes(["ec-btn"])
-        .active(true)
-        .build();
-    let sys_sync_inner = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
-        .valign(gtk::Align::Center)
-        .build();
-    sys_sync_inner.append(
-        &gtk::Image::builder()
-            .icon_name("power-profile-balanced-symbolic")
-            .pixel_size(14)
-            .build(),
-    );
-    let sys_sync_lbl = gtk::Label::builder()
-        .label(i18n::t("perf_sys_sync_short"))
-        .css_classes(["ec-btn-lbl"])
-        .build();
-    sys_sync_inner.append(&sys_sync_lbl);
-    sys_sync_btn.set_child(Some(&sys_sync_inner));
-    let sys_sync_tip = format!(
-        "{}\n{}",
-        i18n::t("perf_sys_sync_title"),
-        i18n::t("perf_sys_sync_sub")
-    );
-    sys_sync_btn.set_tooltip_text(Some(&sys_sync_tip));
-    perf_header.append(&sys_sync_btn);
-
-    let bat_sync_btn = gtk::ToggleButton::builder()
-        .css_classes(["ec-btn"])
-        .active(false)
-        .visible(!specs.battery_spec.is_empty())
-        .build();
-    let bat_sync_inner = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
-        .valign(gtk::Align::Center)
-        .build();
-    bat_sync_inner.append(
-        &gtk::Image::builder()
-            .icon_name("battery-good-symbolic")
-            .pixel_size(14)
-            .build(),
-    );
-    bat_sync_inner.append(
+    perf_header.append(
         &gtk::Label::builder()
-            .label(i18n::t("perf_bat_sync_short"))
-            .css_classes(["ec-btn-lbl"])
+            .label(i18n::t("system_profiles_desc"))
+            .css_classes(["os-section-desc"])
+            .halign(gtk::Align::Start)
+            .wrap(true)
             .build(),
     );
-    bat_sync_btn.set_child(Some(&bat_sync_inner));
-    bat_sync_btn.set_tooltip_text(Some(&format!(
-        "{}\n{}",
-        i18n::t("perf_bat_sync_title"),
-        i18n::t("perf_bat_sync_sub")
-    )));
-    perf_header.append(&bat_sync_btn);
-    page.append(&perf_header);
+    general_box.append(&perf_header);
 
     let perf_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
         .homogeneous(true)
         .valign(gtk::Align::Start)
-        .margin_bottom(24)
+        .margin_bottom(18)
         .build();
 
     let (eco_btn, eco_wrap) = build_mode_card(
@@ -194,18 +168,21 @@ pub fn build_page() -> gtk::Box {
         i18n::t("mode_eco"),
         i18n::t("mode_eco_sub"),
         i18n::t("mode_eco_trait"),
+        "os-mode-eco",
     );
     let (bal_btn, bal_wrap) = build_mode_card(
         &crate::asset_resolver::get_asset_path("balanced.svg"),
         i18n::t("mode_balanced"),
         i18n::t("mode_balanced_sub"),
         i18n::t("mode_balanced_trait"),
+        "os-mode-balanced",
     );
     let (perf_btn, perf_wrap) = build_mode_card(
         &crate::asset_resolver::get_asset_path("performance.svg"),
         i18n::t("mode_performance"),
         i18n::t("mode_performance_sub"),
         i18n::t("mode_performance_trait"),
+        "os-mode-performance",
     );
 
     let current_power = daemon_client::get_power_profile_sync();
@@ -227,7 +204,7 @@ pub fn build_page() -> gtk::Box {
         .visible(false)
         .build();
     let perf_err_icon = gtk::Image::builder()
-        .icon_name("dialog-warning-symbolic")
+        .icon_name("os-warning-symbolic")
         .css_classes(["warning"])
         .valign(gtk::Align::Start)
         .margin_top(2)
@@ -313,82 +290,8 @@ pub fn build_page() -> gtk::Box {
     perf_box.append(&eco_wrap);
     perf_box.append(&bal_wrap);
     perf_box.append(&perf_wrap);
-    page.append(&perf_box);
-    page.append(&perf_error_box);
-
-    let syncing_toggles = Rc::new(std::cell::Cell::new(false));
-    {
-        let st = syncing_toggles.clone();
-        sys_sync_btn.connect_toggled(move |btn| {
-            if !st.get() {
-                daemon_client::set_system_power_sync_sync(btn.is_active());
-            }
-        });
-    }
-    {
-        let st = syncing_toggles.clone();
-        bat_sync_btn.connect_toggled(move |btn| {
-            if !st.get() {
-                daemon_client::set_ac_auto_switch_sync(btn.is_active());
-            }
-        });
-    }
-
-    let apply_power_sync_state = {
-        let sys_btn = sys_sync_btn.clone();
-        let sys_lbl = sys_sync_lbl.clone();
-        let sys_tip = sys_sync_tip;
-        let bat_btn = bat_sync_btn.clone();
-        let st = syncing_toggles.clone();
-        move |sys_sync: bool, bat_sync: bool, ext_mgr: Option<&str>| {
-            st.set(true);
-            match ext_mgr.filter(|m| !m.trim().is_empty()) {
-                Some(mgr) => {
-                    if sys_btn.is_active() {
-                        sys_btn.set_active(false);
-                    }
-                    sys_btn.set_sensitive(false);
-                    sys_lbl.set_label(mgr);
-                    sys_btn.set_tooltip_text(Some(&format_managed_by_subtitle(
-                        i18n::t("perf_sys_managed_by"),
-                        mgr,
-                    )));
-                }
-                None => {
-                    sys_btn.set_sensitive(true);
-                    sys_lbl.set_label(i18n::t("perf_sys_sync_short"));
-                    sys_btn.set_tooltip_text(Some(&sys_tip));
-                    if sys_btn.is_active() != sys_sync {
-                        sys_btn.set_active(sys_sync);
-                    }
-                }
-            }
-            if bat_btn.is_active() != bat_sync {
-                bat_btn.set_active(bat_sync);
-            }
-            st.set(false);
-        }
-    };
-
-    {
-        let apply_init = apply_power_sync_state.clone();
-        glib::spawn_future_local(async move {
-            if let Ok(raw) = daemon_client::get_power_profile_raw_async().await {
-                if let Ok(val) = serde_json::from_str::<serde_json::Value>(&raw) {
-                    let sys_sync = val
-                        .get("system_power_sync")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(true);
-                    let bat_sync = val
-                        .get("ac_auto_switch")
-                        .and_then(|v| v.as_bool())
-                        .unwrap_or(false);
-                    let ext_mgr = val.get("external_power_manager").and_then(|v| v.as_str());
-                    apply_init(sys_sync, bat_sync, ext_mgr);
-                }
-            }
-        });
-    }
+    general_box.append(&perf_box);
+    general_box.append(&perf_error_box);
 
     // ── Section 2: Fan Control ────────────────────────────────────────────────
     let fan_header = gtk::Box::builder()
@@ -455,7 +358,7 @@ pub fn build_page() -> gtk::Box {
         }
     });
     fan_header.append(&ec_btn);
-    page.append(&fan_header);
+    general_box.append(&fan_header);
 
     let fan_box = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
@@ -535,7 +438,7 @@ pub fn build_page() -> gtk::Box {
     ]));
     let preset_btns: Rc<RefCell<Vec<gtk::ToggleButton>>> = Rc::new(RefCell::new(Vec::new()));
 
-    // Live sync timer to reflect profile/fan/power-sync changes from overlay, tray, or CLI
+    // Live sync timer to reflect profile/fan changes from overlay, tray, or CLI
     {
         let eco_c = eco_btn.clone();
         let bal_c = bal_btn.clone();
@@ -546,17 +449,14 @@ pub fn build_page() -> gtk::Box {
         let ec_c = ec_btn.clone();
         let u_sync = updating_ext.clone();
         let p_btns_c = preset_btns.clone();
-        let apply_sync_c = apply_power_sync_state.clone();
 
         glib::timeout_add_local(std::time::Duration::from_millis(1500), move || {
             if !eco_c.is_mapped() {
                 return glib::ControlFlow::Continue;
             }
             #[allow(deprecated)]
-            let (tx, rx) = glib::MainContext::channel::<(
-                Option<(String, bool, bool, Option<String>)>,
-                String,
-            )>(glib::Priority::default());
+            let (tx, rx) =
+                glib::MainContext::channel::<(Option<String>, String)>(glib::Priority::default());
             let eco_c2 = eco_c.clone();
             let bal_c2 = bal_c.clone();
             let perf_c2 = perf_c.clone();
@@ -566,11 +466,10 @@ pub fn build_page() -> gtk::Box {
             let ec_c2 = ec_c.clone();
             let u_s2 = u_sync.clone();
             let p_btns_c2 = p_btns_c.clone();
-            let apply_sync_c2 = apply_sync_c.clone();
 
             rx.attach(None, move |(power_state, f)| {
                 u_s2.set(true);
-                if let Some((p, sys_sync, bat_sync, ext_mgr)) = power_state {
+                if let Some(p) = power_state {
                     let p_lower = p.to_lowercase();
                     if p_lower == "performance" {
                         if !perf_c2.is_active() {
@@ -583,7 +482,6 @@ pub fn build_page() -> gtk::Box {
                     } else if !bal_c2.is_active() {
                         bal_c2.set_active(true);
                     }
-                    apply_sync_c2(sys_sync, bat_sync, ext_mgr.as_deref());
                 }
 
                 let f_lower = f.to_lowercase();
@@ -613,24 +511,10 @@ pub fn build_page() -> gtk::Box {
                     Ok(raw) => serde_json::from_str::<serde_json::Value>(&raw)
                         .ok()
                         .map(|val| {
-                            let active = val
-                                .get("active")
+                            val.get("active")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("balanced")
-                                .to_string();
-                            let sys_sync = val
-                                .get("system_power_sync")
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(true);
-                            let bat_sync = val
-                                .get("ac_auto_switch")
-                                .and_then(|v| v.as_bool())
-                                .unwrap_or(false);
-                            let ext_mgr = val
-                                .get("external_power_manager")
-                                .and_then(|v| v.as_str())
-                                .map(|s| s.to_string());
-                            (active, sys_sync, bat_sync, ext_mgr)
+                                .to_string()
                         }),
                     Err(_) => None,
                 };
@@ -647,7 +531,7 @@ pub fn build_page() -> gtk::Box {
     fan_box.insert(&auto_wrap, -1);
     fan_box.insert(&max_wrap, -1);
     fan_box.insert(&custom_wrap, -1);
-    page.append(&fan_box);
+    general_box.append(&fan_box);
 
     // ── Custom Fan Curve Workspace (Revealer) ─────────────────────────────────
     let curve_revealer = gtk::Revealer::builder()
@@ -1210,87 +1094,89 @@ pub fn build_page() -> gtk::Box {
         entry_del.set_text("");
     });
 
-    page.append(&curve_revealer);
+    general_box.append(&curve_revealer);
     page
 }
 
-/// Sculpted left-aligned performance mode card with title, subtitle, active indicator, and practical description.
+/// Compact centered performance mode card with animated icon, mode title, top-right indicator, and hover tooltip.
 fn build_mode_card(
     icon_path: &str,
     title: &str,
     subtitle: &str,
     trait_text: &str,
+    mode_class: &str,
 ) -> (gtk::ToggleButton, gtk::Box) {
     let btn = gtk::ToggleButton::builder()
-        .css_classes(["os-mode-card"])
-        .hexpand(true)
-        .vexpand(true)
-        .valign(gtk::Align::Fill)
-        .build();
-
-    let inner = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(12)
+        .css_classes(["os-mode-card", mode_class])
         .hexpand(true)
         .valign(gtk::Align::Start)
         .build();
 
-    let top = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
-        .valign(gtk::Align::Center)
-        .build();
+    let tooltip = match (subtitle.is_empty(), trait_text.is_empty()) {
+        (false, false) => format!("{subtitle}\n{trait_text}"),
+        (false, true) => subtitle.to_string(),
+        (true, false) => trait_text.to_string(),
+        (true, true) => String::new(),
+    };
+    if !tooltip.is_empty() {
+        btn.set_tooltip_text(Some(&tooltip));
+    }
 
-    top.append(&gtk::Image::builder().file(icon_path).pixel_size(28).build());
-
-    let titles = gtk::Box::builder()
+    let overlay = gtk::Overlay::new();
+    let center_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
+        .spacing(8)
+        .halign(gtk::Align::Center)
         .valign(gtk::Align::Center)
+        .hexpand(true)
         .build();
-    titles.append(
+    let icon = gtk::Image::builder()
+        .file(icon_path)
+        .pixel_size(36)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .css_classes(["os-mode-icon"])
+        .build();
+    center_box.append(&icon);
+    center_box.append(
         &gtk::Label::builder()
             .label(title)
             .css_classes(["os-mode-title"])
-            .halign(gtk::Align::Start)
+            .halign(gtk::Align::Center)
             .build(),
     );
-    titles.append(
-        &gtk::Label::builder()
-            .label(subtitle)
-            .css_classes(["os-mode-sub"])
-            .halign(gtk::Align::Start)
-            .build(),
-    );
-    top.append(&titles);
+    overlay.set_child(Some(&center_box));
 
     let indicator = gtk::Box::builder()
         .css_classes(["os-mode-dot"])
         .valign(gtk::Align::Start)
         .halign(gtk::Align::End)
-        .margin_top(2)
         .build();
-    top.append(&indicator);
+    overlay.add_overlay(&indicator);
 
-    inner.append(&top);
+    btn.set_child(Some(&overlay));
 
-    inner.append(
-        &gtk::Label::builder()
-            .label(trait_text)
-            .css_classes(["os-mode-trait"])
-            .halign(gtk::Align::Start)
-            .xalign(0.0)
-            .wrap(true)
-            .build(),
-    );
-
-    btn.set_child(Some(&inner));
+    let icon_w = icon.downgrade();
+    btn.connect_toggled(move |b| {
+        if !b.is_active() || !b.is_mapped() {
+            return;
+        }
+        if let Some(img) = icon_w.upgrade() {
+            img.remove_css_class("os-mode-animating");
+            img.add_css_class("os-mode-animating");
+            let img_w = img.downgrade();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(620), move || {
+                if let Some(i) = img_w.upgrade() {
+                    i.remove_css_class("os-mode-animating");
+                }
+            });
+        }
+    });
 
     let wrap = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .hexpand(true)
-        .valign(gtk::Align::Fill)
+        .valign(gtk::Align::Start)
         .build();
     wrap.append(&btn);
     (btn, wrap)
@@ -1302,6 +1188,9 @@ fn build_fan_card(icon_path: &str, title: &str, subtitle: &str) -> (gtk::ToggleB
         .css_classes(["os-fan-card"])
         .hexpand(true)
         .build();
+    if !subtitle.is_empty() {
+        btn.set_tooltip_text(Some(subtitle));
+    }
 
     let inner = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -1407,12 +1296,12 @@ fn add_preset_to_box(
         .build();
 
     let edit_btn = gtk::Button::builder()
-        .icon_name("document-edit-symbolic")
+        .icon_name("os-edit-symbolic")
         .css_classes(["circular", "flat"])
         .build();
 
     let del_btn = gtk::Button::builder()
-        .icon_name("user-trash-symbolic")
+        .icon_name("os-trash-symbolic")
         .css_classes(["circular", "flat", "destructive-action"])
         .build();
 
@@ -1496,27 +1385,4 @@ fn add_preset_to_box(
     });
 
     fan_box.append(&overlay);
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn managed_by_subtitle_substitutes_active_power_manager() {
-        assert_eq!(
-            format_managed_by_subtitle(
-                "System power management is controlled by {manager}.",
-                "TLP"
-            ),
-            "System power management is controlled by TLP."
-        );
-        assert_eq!(
-            format_managed_by_subtitle(
-                "Sistem güç yönetimi {manager} tarafından yönetilmektedir.",
-                "auto-cpufreq"
-            ),
-            "Sistem güç yönetimi auto-cpufreq tarafından yönetilmektedir."
-        );
-    }
 }

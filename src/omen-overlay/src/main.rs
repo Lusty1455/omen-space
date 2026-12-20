@@ -6,6 +6,7 @@ mod i18n;
 mod overlay_window;
 
 const APP_ID: &str = "org.hp.omen.Overlay";
+static ICONS_GRESOURCE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/omen-icons.gresource"));
 
 /// Older omen-gui / omen-cli builds started the overlay as `omen-overlay --daemon`.
 /// The overlay has no background mode (it is opened on demand by omen-tray), and
@@ -67,8 +68,12 @@ fn main() {
     app.connect_startup(|_| {
         adw::init().expect("Failed to initialize libadwaita");
         apply_appearance_mode();
+        if let Ok(res) = gtk::gio::Resource::from_data(&glib::Bytes::from_static(ICONS_GRESOURCE)) {
+            gtk::gio::resources_register(&res);
+        }
         if let Some(display) = gtk::gdk::Display::default() {
             let icon_theme = gtk::IconTheme::for_display(&display);
+            icon_theme.add_resource_path("/org/hp/omen/icons");
             icon_theme.add_search_path("assets");
             icon_theme.add_search_path("/usr/share/omen-space/assets");
 

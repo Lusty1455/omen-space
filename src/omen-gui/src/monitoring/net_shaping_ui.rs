@@ -4,7 +4,6 @@
 
 use gtk::glib;
 use gtk::prelude::*;
-use libadwaita as adw;
 
 use crate::i18n;
 use crate::settings_backup_ui::on_runtime;
@@ -28,8 +27,10 @@ pub(super) fn build() -> gtk::Box {
         .build();
     card_hdr.append(
         &gtk::Image::builder()
-            .icon_name("preferences-system-network-symbolic")
-            .pixel_size(17)
+            .icon_name("os-profiles-symbolic")
+            .pixel_size(18)
+            .css_classes(["os-settings-row-icon"])
+            .valign(gtk::Align::Center)
             .build(),
     );
     card_hdr.append(
@@ -200,14 +201,14 @@ pub(super) fn build() -> gtk::Box {
             .build(),
     );
     let copy_btn = gtk::Button::builder()
-        .icon_name("edit-copy-symbolic")
+        .icon_name("os-copy-symbolic")
         .tooltip_text(i18n::t("mux_copy_btn"))
         .css_classes(["flat"])
         .valign(gtk::Align::Center)
         .build();
     copy_btn.connect_clicked(|b| {
         b.clipboard().set_text(omen_types::GAME_RUN_LAUNCH_OPTION);
-        if let Some(win) = b.root().and_downcast::<adw::ApplicationWindow>() {
+        if let Some(win) = b.root().and_downcast::<gtk::ApplicationWindow>() {
             crate::toast::show(&win, i18n::t("mux_copied"));
         }
     });

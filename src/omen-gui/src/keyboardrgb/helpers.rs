@@ -121,7 +121,7 @@ pub fn show_color_picker_popover(parent: &gtk::Button, on_color_selected: Rc<dyn
     }
 
     let custom_btn = gtk::Button::builder()
-        .icon_name("applications-graphics-symbolic")
+        .icon_name("os-palette-symbolic")
         .width_request(24)
         .height_request(24)
         .build();

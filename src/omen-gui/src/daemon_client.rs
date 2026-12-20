@@ -388,6 +388,16 @@ pub async fn get_security_history_async(
     serde_json::from_str(&json).map_err(|e| e.to_string())
 }
 
+/// Security tab: clear all recorded change history entries.
+pub async fn clear_security_history_async() -> Result<(), String> {
+    let conn = get_conn().await.map_err(|e| e.to_string())?;
+    let proxy = omen_types::SecurityProxy::new(&conn)
+        .await
+        .map_err(|e| e.to_string())?;
+    proxy.clear_history().await.map_err(settings_error_text)?;
+    Ok(())
+}
+
 /// Security tab: camera privacy status.
 pub async fn get_privacy_async() -> Result<omen_types::PrivacyStatus, String> {
     let conn = get_conn().await.map_err(|e| e.to_string())?;

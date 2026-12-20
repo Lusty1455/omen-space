@@ -105,7 +105,7 @@ impl OverlayWindow {
         header_inner.append(&tag_label);
 
         let close_btn = gtk::Button::builder()
-            .icon_name("window-close-symbolic")
+            .icon_name("os-close-symbolic")
             .tooltip_text(crate::i18n::t("close"))
             .css_classes(["circular", "flat", "overlay-close-btn"])
             .valign(gtk::Align::Center)
@@ -155,21 +155,21 @@ impl OverlayWindow {
                 crate::i18n::t("quiet"),
                 "1",
                 crate::i18n::t("eco_silent"),
-                "power-profile-power-saver-symbolic",
+                "os-leaf-symbolic",
             ),
             (
                 "balanced",
                 crate::i18n::t("default"),
                 "2",
                 crate::i18n::t("balanced"),
-                "power-profile-balanced-symbolic",
+                "os-performance-symbolic",
             ),
             (
                 "performance",
                 crate::i18n::t("performance"),
                 "3",
                 crate::i18n::t("max_power"),
-                "power-profile-performance-symbolic",
+                "os-flame-symbolic",
             ),
         ];
 
@@ -209,21 +209,21 @@ impl OverlayWindow {
                 "Q",
                 crate::i18n::t("auto"),
                 crate::i18n::t("auto_desc"),
-                "weather-clear-symbolic",
+                "os-sun-symbolic",
             ),
             (
                 "max",
                 "W",
                 crate::i18n::t("max"),
                 crate::i18n::t("max_desc"),
-                "weather-storm-symbolic",
+                "os-zap-symbolic",
             ),
             (
                 "custom",
                 "E",
                 crate::i18n::t("custom"),
                 crate::i18n::t("custom_desc"),
-                "emblem-system-symbolic",
+                "os-settings-symbolic",
             ),
         ];
 

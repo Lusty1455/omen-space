@@ -15,7 +15,16 @@ struct AppProfile {
     fan_mode: String,
 }
 
-pub fn build_page(window: &adw::ApplicationWindow) -> gtk::Box {
+fn row_icon(icon_name: &str) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes(["os-settings-row-icon"])
+        .valign(gtk::Align::Center)
+        .build()
+}
+
+pub fn build_page(window: &gtk::ApplicationWindow) -> gtk::Box {
     let page = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(16)
@@ -39,11 +48,11 @@ pub fn build_page(window: &adw::ApplicationWindow) -> gtk::Box {
             .label(i18n::t("app_profiles_desc"))
             .css_classes(["os-section-desc"])
             .halign(gtk::Align::Start)
+            .wrap(true)
             .build(),
     );
     page.append(&hdr);
 
-    // ── Enable switch ─────────────────────────────────────────
     let mut init_enabled = true;
     if let Ok(home) = std::env::var("HOME") {
         let path = format!("{}/.config/omenspace/settings.json", home);
@@ -62,6 +71,7 @@ pub fn build_page(window: &adw::ApplicationWindow) -> gtk::Box {
         .subtitle(i18n::t("enable_profiles_sub"))
         .active(init_enabled)
         .build();
+    enable_row.add_prefix(&row_icon("os-profiles-symbolic"));
 
     enable_row.connect_active_notify(|row| {
         let is_active = row.is_active();
@@ -88,28 +98,10 @@ pub fn build_page(window: &adw::ApplicationWindow) -> gtk::Box {
     // ── Feral GameMode trigger (#410) ─────────────────────────
     page.append(&build_gamemode_group());
 
-    // ── Predefined profiles (Dynamic) ─────────────────────────
     let profiles_container = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .build();
     page.append(&profiles_container);
-
-    // ── Add new profile button ────────────────────────────────
-    let add_group = adw::PreferencesGroup::builder().build();
-    let add_row = adw::ActionRow::builder()
-        .title(i18n::t("add_profile"))
-        .subtitle(i18n::t("add_profile_sub"))
-        .activatable(true)
-        .build();
-    add_row.add_prefix(
-        &gtk::Image::builder()
-            .icon_name("list-add-symbolic")
-            .pixel_size(20)
-            .build(),
-    );
-    add_row.add_suffix(&gtk::Image::builder().icon_name("go-next-symbolic").build());
-    add_group.add(&add_row);
-    page.append(&add_group);
 
     let detect_group = adw::PreferencesGroup::builder()
         .title(i18n::t("detect_method"))
@@ -119,6 +111,7 @@ pub fn build_page(window: &adw::ApplicationWindow) -> gtk::Box {
         .title(i18n::t("window_detect"))
         .subtitle(i18n::t("window_detect_sub"))
         .build();
+    detect_row.add_prefix(&row_icon("os-search-symbolic"));
     let detect_model = gtk::StringList::new(&[
         i18n::t("proc_name"),
         i18n::t("wm_class"),
@@ -131,14 +124,9 @@ pub fn build_page(window: &adw::ApplicationWindow) -> gtk::Box {
 
     // Load initial profiles
     let container_clone = profiles_container.clone();
-    glib::spawn_future_local(async move {
-        reload_profiles(&container_clone).await;
-    });
-
     let win_clone = window.clone();
-    let container_clone_2 = profiles_container.clone();
-    add_row.connect_activated(move |_| {
-        show_add_modal(&win_clone, &container_clone_2);
+    glib::spawn_future_local(async move {
+        reload_profiles(&container_clone, &win_clone).await;
     });
 
     page
@@ -160,28 +148,27 @@ fn build_gamemode_group() -> adw::PreferencesGroup {
         .title(i18n::t("gm_enable"))
         .subtitle(i18n::t("gm_enable_sub"))
         .build();
+    enable_row.add_prefix(&row_icon("os-gamepad-symbolic"));
     let power_row = adw::ComboRow::builder()
         .title(i18n::t("gm_power"))
         .model(&gtk::StringList::new(&["Performance", "Balanced", "Eco"]))
         .build();
+    power_row.add_prefix(&row_icon("os-performance-symbolic"));
     let fan_row = adw::ComboRow::builder()
         .title(i18n::t("gm_fan"))
         .model(&gtk::StringList::new(&["Auto", "Max", "Custom"]))
         .build();
+    fan_row.add_prefix(&row_icon("os-fan-symbolic"));
     let battery_row = adw::SwitchRow::builder()
         .title(i18n::t("gm_on_battery"))
         .subtitle(i18n::t("gm_on_battery_sub"))
         .build();
+    battery_row.add_prefix(&row_icon("os-battery-symbolic"));
     let status_row = adw::ActionRow::builder()
         .title(i18n::t("gm_status"))
         .subtitle("…")
         .build();
-    status_row.add_prefix(
-        &gtk::Image::builder()
-            .icon_name("applications-games-symbolic")
-            .pixel_size(20)
-            .build(),
-    );
+    status_row.add_prefix(&row_icon("os-info-symbolic"));
     power_row.set_sensitive(false);
     fan_row.set_sensitive(false);
     battery_row.set_sensitive(false);
@@ -318,16 +305,35 @@ fn gamemode_status_text(v: &serde_json::Value) -> String {
     }
 }
 
-async fn reload_profiles(container: &gtk::Box) {
+async fn reload_profiles(container: &gtk::Box, window: &gtk::ApplicationWindow) {
     // Clear current children
     while let Some(child) = container.first_child() {
         container.remove(&child);
+    }
+
+    let add_content = adw::ButtonContent::builder()
+        .icon_name("os-plus-symbolic")
+        .label(i18n::t("add_profile"))
+        .build();
+    let add_btn = gtk::Button::builder()
+        .child(&add_content)
+        .css_classes(["flat"])
+        .tooltip_text(i18n::t("add_profile_sub"))
+        .valign(gtk::Align::Center)
+        .build();
+    {
+        let w = window.clone();
+        let c = container.clone();
+        add_btn.connect_clicked(move |_| {
+            show_add_modal(&w, &c);
+        });
     }
 
     let group = adw::PreferencesGroup::builder()
         .title(i18n::t("defined_profiles"))
         .description(i18n::t("defined_profiles_desc"))
         .build();
+    group.set_header_suffix(Some(&add_btn));
 
     if let Ok(json) = daemon_client::get_app_profiles_async().await {
         if let Ok(profiles) = serde_json::from_str::<Vec<AppProfile>>(&json) {
@@ -345,22 +351,16 @@ async fn reload_profiles(container: &gtk::Box) {
 
                 let icon = match profile.process_name.as_str() {
                     "cyberpunk2077" | "cs2" | "dota2" | "eldenring" | "witcher3" | "steam" => {
-                        "applications-games-symbolic"
+                        "os-gamepad-symbolic"
                     }
-                    "code" => "text-editor-symbolic",
-                    "firefox" => "web-browser-symbolic",
-                    "spotify" => "audio-x-generic-symbolic",
-                    "blender" => "applications-graphics-symbolic",
-                    _ => "application-x-executable-symbolic",
+                    "code" => "os-edit-symbolic",
+                    "firefox" => "os-browser-symbolic",
+                    "spotify" => "os-music-symbolic",
+                    "blender" => "os-palette-symbolic",
+                    _ => "os-app-symbolic",
                 };
 
-                row.add_prefix(
-                    &gtk::Image::builder()
-                        .icon_name(icon)
-                        .pixel_size(24)
-                        .valign(gtk::Align::Center)
-                        .build(),
-                );
+                row.add_prefix(&row_icon(icon));
 
                 let perf_badge = gtk::Label::builder()
                     .label(&profile.power_profile)
@@ -369,27 +369,29 @@ async fn reload_profiles(container: &gtk::Box) {
                     } else if profile.power_profile == "Eco" {
                         ["badge-ok"]
                     } else {
-                        ["os-section-desc"]
+                        ["badge-neutral"]
                     })
                     .valign(gtk::Align::Center)
                     .build();
                 row.add_suffix(&perf_badge);
 
                 let del_btn = gtk::Button::builder()
-                    .icon_name("user-trash-symbolic")
-                    .css_classes(["destructive-action", "circular"])
+                    .icon_name("os-trash-symbolic")
+                    .css_classes(["flat", "destructive-action"])
                     .valign(gtk::Align::Center)
                     .build();
 
                 let proc_name = profile.process_name.clone();
                 let c = container.clone();
+                let w = window.clone();
                 del_btn.connect_clicked(move |_| {
                     daemon_client::remove_app_profile_sync(proc_name.clone());
                     let c2 = c.clone();
+                    let w2 = w.clone();
                     glib::spawn_future_local(async move {
                         // Small delay to let dbus process
                         glib::timeout_future_seconds(1).await;
-                        reload_profiles(&c2).await;
+                        reload_profiles(&c2, &w2).await;
                     });
                 });
                 row.add_suffix(&del_btn);
@@ -402,7 +404,7 @@ async fn reload_profiles(container: &gtk::Box) {
     container.append(&group);
 }
 
-fn show_add_modal(window: &adw::ApplicationWindow, container: &gtk::Box) {
+fn show_add_modal(window: &gtk::ApplicationWindow, container: &gtk::Box) {
     let dialog = adw::MessageDialog::builder()
         .heading(i18n::t("add_profile"))
         .transient_for(window)
@@ -431,7 +433,7 @@ fn show_add_modal(window: &adw::ApplicationWindow, container: &gtk::Box) {
     entry_box.append(&entry);
 
     let browse_btn = gtk::Button::builder()
-        .icon_name("system-search-symbolic")
+        .icon_name("os-search-symbolic")
         .tooltip_text(i18n::t("browse_apps"))
         .valign(gtk::Align::Center)
         .build();
@@ -463,6 +465,7 @@ fn show_add_modal(window: &adw::ApplicationWindow, container: &gtk::Box) {
     dialog.set_extra_child(Some(&vbox));
 
     let c = container.clone();
+    let w = window.clone();
     dialog.connect_response(None, move |d, response| {
         if response == "add" {
             let proc = entry.text().to_string();
@@ -485,9 +488,10 @@ fn show_add_modal(window: &adw::ApplicationWindow, container: &gtk::Box) {
                 daemon_client::add_app_profile_sync(proc, p_str, f_str);
 
                 let c2 = c.clone();
+                let w2 = w.clone();
                 glib::spawn_future_local(async move {
                     glib::timeout_future_seconds(1).await;
-                    reload_profiles(&c2).await;
+                    reload_profiles(&c2, &w2).await;
                 });
             }
         }

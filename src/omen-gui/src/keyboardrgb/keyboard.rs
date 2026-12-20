@@ -1,5 +1,6 @@
 use crate::keyboardrgb::helpers::*;
 use gtk::prelude::*;
+use libadwaita as adw;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -704,9 +705,34 @@ pub fn build_interactive_keyboard(
     let zc_draw = zone_colors.clone();
     let sel_mode_draw = sel_mode.clone();
 
-    drawing_area.set_draw_func(move |_, cr, _, _| {
-        cr.set_source_rgba(0.08, 0.08, 0.09, 1.0);
-        let _ = cr.paint();
+    drawing_area.set_draw_func(move |_, cr, w, h| {
+        let is_dark = adw::StyleManager::default().is_dark();
+        let (deck_fill, deck_border, fallback_key) = if is_dark {
+            (
+                (0.10, 0.10, 0.12, 1.0),
+                (1.0, 1.0, 1.0, 0.08),
+                (0.12, 0.12, 0.14),
+            )
+        } else {
+            (
+                (0.90, 0.91, 0.93, 1.0),
+                (0.0, 0.0, 0.0, 0.10),
+                (0.82, 0.83, 0.86),
+            )
+        };
+        draw_rounded_rect(
+            cr,
+            0.5,
+            0.5,
+            (w as f64 - 1.0).max(0.0),
+            (h as f64 - 1.0).max(0.0),
+            10.0,
+        );
+        cr.set_source_rgba(deck_fill.0, deck_fill.1, deck_fill.2, deck_fill.3);
+        let _ = cr.fill_preserve();
+        cr.set_source_rgba(deck_border.0, deck_border.1, deck_border.2, deck_border.3);
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
         let sel = selected_draw.borrow();
         let hov = hovered_draw.borrow();
         let rgb_cache = parsed_rgb_draw.borrow();
@@ -750,7 +776,7 @@ pub fn build_interactive_keyboard(
         }
 
         for (idx, k) in keys_draw.iter().enumerate() {
-            let (mut r, mut g, mut b) = rgb_cache.get(idx).copied().unwrap_or((0.08, 0.08, 0.09));
+            let (mut r, mut g, mut b) = rgb_cache.get(idx).copied().unwrap_or(fallback_key);
 
             match anim_mode.as_str() {
                 "breathing" => {
@@ -866,15 +892,27 @@ pub fn build_interactive_keyboard(
             let _ = cr.fill_preserve();
 
             if is_sel {
-                cr.set_source_rgb(1.0, 1.0, 1.0);
+                if is_dark {
+                    cr.set_source_rgba(1.0, 1.0, 1.0, 1.0);
+                } else {
+                    cr.set_source_rgba(0.11, 0.44, 0.85, 1.0);
+                }
                 cr.set_line_width(2.0);
                 let _ = cr.stroke();
             } else if is_hov {
-                cr.set_source_rgb(0.7, 0.7, 0.75);
+                if is_dark {
+                    cr.set_source_rgba(0.70, 0.70, 0.75, 1.0);
+                } else {
+                    cr.set_source_rgba(0.15, 0.16, 0.20, 0.55);
+                }
                 cr.set_line_width(1.5);
                 let _ = cr.stroke();
             } else {
-                cr.set_source_rgba(0.3, 0.3, 0.35, 1.0);
+                if is_dark {
+                    cr.set_source_rgba(0.30, 0.30, 0.35, 1.0);
+                } else {
+                    cr.set_source_rgba(0.0, 0.0, 0.0, 0.22);
+                }
                 let _ = cr.stroke();
             }
 
@@ -894,6 +932,15 @@ pub fn build_interactive_keyboard(
             let _ = cr.show_text(label);
         }
     });
+
+    {
+        let da_theme = drawing_area.downgrade();
+        adw::StyleManager::default().connect_dark_notify(move |_| {
+            if let Some(da) = da_theme.upgrade() {
+                da.queue_draw();
+            }
+        });
+    }
 
     let motion = gtk::EventControllerMotion::new();
     let keys_hov = keys_rc.clone();
@@ -1899,7 +1946,7 @@ pub fn build_interactive_keyboard(
 
         // Deleting acts on the current selection.
         let delete_btn = gtk::Button::builder()
-            .icon_name("user-trash-symbolic")
+            .icon_name("os-trash-symbolic")
             .tooltip_text(crate::i18n::t("kp_delete"))
             .valign(gtk::Align::Center)
             .build();

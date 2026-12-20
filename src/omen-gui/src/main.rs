@@ -29,6 +29,7 @@ mod undervolt;
 mod undervolt_trial;
 mod updater;
 const APP_ID: &str = "org.hp.OmenSpace";
+static ICONS_GRESOURCE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/omen-icons.gresource"));
 
 fn ensure_tray_running() {
     omen_types::repair_graphical_session_env();
@@ -119,16 +120,11 @@ fn main() {
             eprintln!("[omen-gui] No GDK display available");
             return;
         };
-        let icon_theme = gtk::IconTheme::for_display(&display);
-        let missing_standard_symbolic = !icon_theme.has_icon("dialog-warning-symbolic")
-            || !icon_theme.has_icon("software-update-available-symbolic")
-            || !icon_theme.has_icon("video-display-symbolic");
-        if missing_standard_symbolic
-            && (std::path::Path::new("/usr/share/icons/Adwaita").exists()
-                || std::path::Path::new("/usr/local/share/icons/Adwaita").exists())
-        {
-            icon_theme.set_theme_name(Some("Adwaita"));
+        if let Ok(res) = gtk::gio::Resource::from_data(&glib::Bytes::from_static(ICONS_GRESOURCE)) {
+            gtk::gio::resources_register(&res);
         }
+        let icon_theme = gtk::IconTheme::for_display(&display);
+        icon_theme.add_resource_path("/org/hp/omen/icons");
         icon_theme.add_search_path("assets");
         icon_theme.add_search_path("/usr/share/omen-space/assets");
 
@@ -223,7 +219,7 @@ fn build_ui(app: &adw::Application) {
         return;
     }
 
-    let window = adw::ApplicationWindow::builder()
+    let window = gtk::ApplicationWindow::builder()
         .application(app)
         .title(i18n::t("app_title"))
         .default_width(1150)
@@ -247,7 +243,8 @@ fn build_ui(app: &adw::Application) {
         gtk::glib::Propagation::Proceed
     });
 
-    render_ui(&window, "performance");
+    let initial_page = std::env::var("OMEN_INITIAL_PAGE").unwrap_or_else(|_| "performance".into());
+    render_ui(&window, &initial_page);
 
     // ── Unverified Board Banner ────────────────────────────────────────────
     // Check once whether the current board is in the community-verified list.
@@ -301,7 +298,7 @@ fn build_ui(app: &adw::Application) {
     window.present();
 }
 
-fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
+fn render_ui(window: &gtk::ApplicationWindow, initial_page: &str) {
     window.set_title(Some(i18n::t("app_title")));
 
     let stack = gtk::Stack::builder()
@@ -352,7 +349,7 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
     perf_root.append(&perf_scroll);
     perf_root.append(&telemetry_dock);
 
-    let page_undervolt = undervolt::build_page();
+    let page_undervolt = undervolt::build_battery_page();
     page_undervolt.set_margin_top(m);
     page_undervolt.set_margin_start(m);
     page_undervolt.set_margin_end(m);
@@ -372,6 +369,13 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
     mon_content.set_margin_end(m);
     mon_content.set_margin_bottom(m);
     let scroll_mon = wrap_scrollable(&mon_content);
+
+    let net_content = monitoring::build_network_page();
+    net_content.set_margin_top(m);
+    net_content.set_margin_start(m);
+    net_content.set_margin_end(m);
+    net_content.set_margin_bottom(m);
+    let scroll_net = wrap_scrollable(&net_content);
 
     let rgb_hdr = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -393,7 +397,7 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
             .build(),
     );
 
-    let (page_rgb_content, lb_group_opt, lb_preview_group_opt) = keyboardrgb::build_page();
+    let page_rgb_content = keyboardrgb::build_page();
     let page_rgb = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(16)
@@ -430,7 +434,7 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
 
     // Sidebar update notification (hidden until a check reports an available update)
     let update_icon = gtk::Image::builder()
-        .icon_name("software-update-available-symbolic")
+        .icon_name("os-download-symbolic")
         .pixel_size(18)
         .valign(gtk::Align::Center)
         .css_classes(["os-sidebar-update-icon"])
@@ -550,8 +554,6 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
                     let (widget, switch_tab) = settings::build_page(
                         &win_s,
                         Some(on_lang_changed),
-                        lb_group_opt,
-                        lb_preview_group_opt,
                         initial_settings_tab,
                         Some(on_update_state_changed),
                     );
@@ -584,10 +586,11 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
 
     stack.add_named(&perf_root, Some("performance"));
     stack.add_named(&scroll_undervolt, Some("undervolt"));
-    stack.add_named(&scroll_mux, Some("mux"));
-    stack.add_named(&scroll_mon, Some("monitoring"));
     stack.add_named(&scroll_rgb, Some("rgb"));
     stack.add_named(&scroll_macro, Some("macro_keys"));
+    stack.add_named(&scroll_mux, Some("mux"));
+    stack.add_named(&scroll_mon, Some("monitoring"));
+    stack.add_named(&scroll_net, Some("network"));
     stack.add_named(&scroll_app_profiles, Some("appprof"));
     stack.add_named(&scroll_security, Some("security"));
     stack.add_named(&scroll_settings, Some("settings"));
@@ -610,7 +613,9 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
     ensure_page(target_page);
 
     let toggle_sidebar_btn = gtk::ToggleButton::builder()
-        .icon_name("sidebar-show-symbolic")
+        .icon_name("os-sidebar-symbolic")
+        .css_classes(["flat", "os-sidebar-toggle"])
+        .valign(gtk::Align::Center)
         .active(true)
         .build();
 
@@ -621,111 +626,213 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
         .build();
     content_box.append(&stack);
 
-    let tabs = [
-        (
-            "omen-performance-symbolic",
-            i18n::t("nav_performance"),
-            "performance",
-        ),
-        ("omen-power-symbolic", i18n::t("nav_undervolt"), "undervolt"),
-        ("omen-gpu-symbolic", i18n::t("nav_mux"), "mux"),
-        (
-            "omen-monitor-symbolic",
-            i18n::t("nav_monitoring"),
-            "monitoring",
-        ),
-        ("omen-lighting-symbolic", i18n::t("nav_lighting"), "rgb"),
-        (
-            "omen-profiles-symbolic",
-            i18n::t("nav_app_profiles"),
-            "appprof",
-        ),
-        (
-            "omen-security-symbolic",
-            i18n::t("nav_security"),
-            "security",
-        ),
-    ];
+    let mut sidebar_labels: Vec<glib::WeakRef<gtk::Revealer>> = Vec::new();
+    let mut section_widgets: Vec<glib::WeakRef<gtk::Widget>> = Vec::new();
+    let mut nav_row_boxes: Vec<glib::WeakRef<gtk::Box>> = Vec::new();
 
-    let mut sidebar_labels = Vec::new();
+    let append_section_header =
+        |title: &str, with_divider: bool, sections: &mut Vec<glib::WeakRef<gtk::Widget>>| {
+            let row = gtk::ListBoxRow::builder()
+                .selectable(false)
+                .activatable(false)
+                .focusable(false)
+                .css_classes(["os-sidebar-section-row"])
+                .build();
+            let box_ = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(0)
+                .build();
+            if with_divider {
+                box_.append(
+                    &gtk::Separator::builder()
+                        .orientation(gtk::Orientation::Horizontal)
+                        .css_classes(["os-sidebar-sep"])
+                        .build(),
+                );
+            }
+            let lbl = gtk::Label::builder()
+                .label(title)
+                .halign(gtk::Align::Start)
+                .css_classes(["os-sidebar-section-label"])
+                .build();
+            let revealer = gtk::Revealer::builder()
+                .transition_type(gtk::RevealerTransitionType::SlideDown)
+                .reveal_child(true)
+                .transition_duration(200)
+                .child(&lbl)
+                .build();
+            if with_divider {
+                // Hide only the label revealer so the horizontal divider remains
+                // visible in icon-only mode while contributing 0px width.
+                sections.push(revealer.upcast_ref::<gtk::Widget>().downgrade());
+            } else {
+                // Hide the entire top section row so collapsed mode has no blank top gap.
+                sections.push(row.upcast_ref::<gtk::Widget>().downgrade());
+            }
+            box_.append(&revealer);
+            row.set_child(Some(&box_));
+            sidebar_list.append(&row);
+        };
 
-    for (icon_name, tab_name, page_name) in tabs.iter() {
-        let row = gtk::ListBoxRow::builder().build();
+    let append_nav_row = |target_list: &gtk::ListBox,
+                          icon_name: &str,
+                          tab_name: &str,
+                          page_name: &str,
+                          badge_text: Option<&str>,
+                          labels: &mut Vec<glib::WeakRef<gtk::Revealer>>,
+                          row_boxes: &mut Vec<glib::WeakRef<gtk::Box>>|
+     -> gtk::ListBoxRow {
+        let row = gtk::ListBoxRow::builder()
+            .css_classes(["os-nav-row"])
+            .tooltip_text(tab_name)
+            .build();
         let box_ = gtk::Box::builder()
             .orientation(gtk::Orientation::Horizontal)
             .spacing(0)
-            .margin_start(12)
-            .margin_end(12)
-            .margin_top(11)
-            .margin_bottom(11)
+            .halign(gtk::Align::Start)
+            .css_classes(["os-nav-row-box"])
             .build();
+        let indicator = gtk::Box::builder()
+            .css_classes(["os-nav-indicator"])
+            .valign(gtk::Align::Center)
+            .halign(gtk::Align::Start)
+            .build();
+        box_.append(&indicator);
         box_.append(
             &gtk::Image::builder()
-                .icon_name(*icon_name)
+                .icon_name(icon_name)
                 .pixel_size(18)
+                .css_classes(["os-nav-icon"])
                 .build(),
         );
         let label = gtk::Label::builder()
-            .label(*tab_name)
-            .margin_start(12)
+            .label(tab_name)
+            .margin_start(11)
+            .css_classes(["os-nav-label"])
             .build();
+        let child_widget: gtk::Widget = if let Some(badge) = badge_text {
+            let lbl_box = gtk::Box::builder()
+                .orientation(gtk::Orientation::Horizontal)
+                .spacing(6)
+                .build();
+            lbl_box.append(&label);
+            lbl_box.append(
+                &gtk::Label::builder()
+                    .label(badge)
+                    .css_classes(["badge-warn"])
+                    .valign(gtk::Align::Center)
+                    .margin_end(4)
+                    .build(),
+            );
+            lbl_box.upcast()
+        } else {
+            label.upcast()
+        };
         let revealer = gtk::Revealer::builder()
             .transition_type(gtk::RevealerTransitionType::SlideRight)
             .reveal_child(true)
             .transition_duration(250)
-            .child(&label)
+            .child(&child_widget)
             .build();
-        sidebar_labels.push(revealer.downgrade());
+        labels.push(revealer.downgrade());
+        row_boxes.push(box_.downgrade());
         box_.append(&revealer);
         row.set_child(Some(&box_));
         row.set_widget_name(page_name);
-        sidebar_list.append(&row);
+        target_list.append(&row);
+        row
+    };
+
+    // Categorized navigation groups. Keep Macro Keys visible by default so
+    // unlisted boards can reach the experimental hardware detection panel.
+    append_section_header(i18n::t("nav_section_control"), false, &mut section_widgets);
+    let control_tabs: [(&str, &str, &str, Option<&str>); 5] = [
+        (
+            "os-performance-symbolic",
+            i18n::t("nav_performance"),
+            "performance",
+            None,
+        ),
+        (
+            "os-battery-symbolic",
+            i18n::t("nav_undervolt"),
+            "undervolt",
+            None,
+        ),
+        ("os-lighting-symbolic", i18n::t("nav_lighting"), "rgb", None),
+        (
+            "os-keyboard-symbolic",
+            i18n::t("nav_macro_keys"),
+            "macro_keys",
+            Some(i18n::t("macro_experimental_badge")),
+        ),
+        ("os-gpu-symbolic", i18n::t("nav_mux"), "mux", None),
+    ];
+    for (icon_name, tab_name, page_name, badge_text) in control_tabs {
+        append_nav_row(
+            &sidebar_list,
+            icon_name,
+            tab_name,
+            page_name,
+            badge_text,
+            &mut sidebar_labels,
+            &mut nav_row_boxes,
+        );
     }
 
-    // Keep Macro Keys visible by default so unlisted boards can reach the
-    // experimental hardware detection and report panel.
-    let macro_row = gtk::ListBoxRow::builder().build();
-    let macro_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(0)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(11)
-        .margin_bottom(11)
-        .build();
-    macro_box.append(
-        &gtk::Image::builder()
-            .icon_name("input-keyboard-symbolic")
-            .pixel_size(18)
-            .build(),
-    );
-    let macro_label = gtk::Label::builder()
-        .label(i18n::t("nav_macro_keys"))
-        .margin_start(12)
-        .build();
-    let macro_badge = gtk::Label::builder()
-        .label(i18n::t("macro_experimental_badge"))
-        .css_classes(["badge-warn"])
-        .valign(gtk::Align::Center)
-        .margin_end(4)
-        .build();
-    let macro_label_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(6)
-        .build();
-    macro_label_box.append(&macro_label);
-    macro_label_box.append(&macro_badge);
-    let macro_revealer = gtk::Revealer::builder()
-        .transition_type(gtk::RevealerTransitionType::SlideRight)
-        .reveal_child(true)
-        .transition_duration(250)
-        .child(&macro_label_box)
-        .build();
-    sidebar_labels.push(macro_revealer.downgrade());
-    macro_box.append(&macro_revealer);
-    macro_row.set_child(Some(&macro_box));
-    macro_row.set_widget_name("macro_keys");
-    sidebar_list.append(&macro_row);
+    append_section_header(i18n::t("nav_section_monitor"), true, &mut section_widgets);
+    let monitor_tabs: [(&str, &str, &str, Option<&str>); 2] = [
+        (
+            "os-monitor-symbolic",
+            i18n::t("nav_monitoring"),
+            "monitoring",
+            None,
+        ),
+        (
+            "os-network-symbolic",
+            i18n::t("nav_network"),
+            "network",
+            None,
+        ),
+    ];
+    for (icon_name, tab_name, page_name, badge_text) in monitor_tabs {
+        append_nav_row(
+            &sidebar_list,
+            icon_name,
+            tab_name,
+            page_name,
+            badge_text,
+            &mut sidebar_labels,
+            &mut nav_row_boxes,
+        );
+    }
+
+    append_section_header(i18n::t("nav_section_system"), true, &mut section_widgets);
+    let system_tabs: [(&str, &str, &str, Option<&str>); 2] = [
+        (
+            "os-profiles-symbolic",
+            i18n::t("nav_app_profiles"),
+            "appprof",
+            None,
+        ),
+        (
+            "os-security-symbolic",
+            i18n::t("nav_security"),
+            "security",
+            None,
+        ),
+    ];
+    for (icon_name, tab_name, page_name, badge_text) in system_tabs {
+        append_nav_row(
+            &sidebar_list,
+            icon_name,
+            tab_name,
+            page_name,
+            badge_text,
+            &mut sidebar_labels,
+            &mut nav_row_boxes,
+        );
+    }
 
     sidebar_labels.push(update_text_revealer.downgrade());
 
@@ -734,53 +841,38 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
         .selection_mode(gtk::SelectionMode::Single)
         .margin_bottom(8)
         .build();
-    let settings_row = gtk::ListBoxRow::builder().name("settings").build();
-    let s_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(0)
-        .margin_start(12)
-        .margin_end(12)
-        .margin_top(11)
-        .margin_bottom(11)
-        .build();
-    s_box.append(
-        &gtk::Image::builder()
-            .icon_name("omen-settings-symbolic")
-            .pixel_size(18)
-            .build(),
+    let settings_row = append_nav_row(
+        &bottom_list,
+        "os-settings-symbolic",
+        i18n::t("nav_settings"),
+        "settings",
+        None,
+        &mut sidebar_labels,
+        &mut nav_row_boxes,
     );
-    let settings_label = gtk::Label::builder()
-        .label(i18n::t("nav_settings"))
-        .margin_start(12)
-        .build();
-    let s_revealer = gtk::Revealer::builder()
-        .transition_type(gtk::RevealerTransitionType::SlideRight)
-        .reveal_child(true)
-        .transition_duration(250)
-        .child(&settings_label)
-        .build();
-    sidebar_labels.push(s_revealer.downgrade());
-    s_box.append(&s_revealer);
-    settings_row.set_child(Some(&s_box));
-    settings_row.set_widget_name("settings");
-    bottom_list.append(&settings_row);
 
     if target_page == "settings" {
         sidebar_list.unselect_all();
         bottom_list.select_row(Some(&settings_row));
     } else {
         let mut selected = false;
+        let mut first_selectable: Option<gtk::ListBoxRow> = None;
         let mut idx = 0;
         while let Some(row) = sidebar_list.row_at_index(idx) {
-            if row.widget_name().as_str() == target_page {
-                sidebar_list.select_row(Some(&row));
-                selected = true;
-                break;
+            if row.is_selectable() {
+                if first_selectable.is_none() {
+                    first_selectable = Some(row.clone());
+                }
+                if row.widget_name().as_str() == target_page {
+                    sidebar_list.select_row(Some(&row));
+                    selected = true;
+                    break;
+                }
             }
             idx += 1;
         }
         if !selected {
-            if let Some(first_row) = sidebar_list.row_at_index(0) {
+            if let Some(first_row) = first_selectable {
                 sidebar_list.select_row(Some(&first_row));
             }
         }
@@ -790,6 +882,9 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
     let bottom_list_w = bottom_list.downgrade();
     sidebar_list.connect_row_selected(move |_list, row_opt| {
         if let Some(row) = row_opt {
+            if !row.is_selectable() {
+                return;
+            }
             if let Some(bl) = bottom_list_w.upgrade() {
                 bl.unselect_all(); // Mutual exclusion
             }
@@ -831,40 +926,72 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
         });
     }
 
-    let header_logo_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .spacing(8)
-        .build();
     window.set_icon_name(Some("omenspace"));
-    header_logo_box.append(
+
+    let brand_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Start)
+        .build();
+    brand_box.append(
         &gtk::Image::builder()
             .icon_name("omenspace")
-            .pixel_size(24)
+            .pixel_size(20)
             .build(),
     );
-    header_logo_box.append(
+    brand_box.append(
         &gtk::Label::builder()
             .label("OMEN SPACE")
-            .css_classes(["title"])
+            .css_classes(["os-sidebar-brand"])
             .build(),
     );
-
-    let global_header = adw::HeaderBar::builder()
-        .title_widget(&header_logo_box)
+    let brand_revealer = gtk::Revealer::builder()
+        .transition_type(gtk::RevealerTransitionType::SlideRight)
+        .reveal_child(true)
+        .transition_duration(200)
+        .hexpand(true)
+        .child(&brand_box)
         .build();
-    global_header.pack_start(&toggle_sidebar_btn);
+
+    let sidebar_header = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .css_classes(["os-sidebar-header"])
+        .build();
+    sidebar_header.append(&brand_revealer);
+    sidebar_header.append(&toggle_sidebar_btn);
+
+    let sidebar_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .hexpand(false)
+        .vexpand(true)
+        .propagate_natural_width(true)
+        .css_classes(["os-sidebar-scroll"])
+        .child(&sidebar_list)
+        .build();
 
     let sidebar_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
+        .hexpand(false)
         .css_classes(["os-sidebar-box"])
         .build();
-    sidebar_box.append(&sidebar_list);
-
-    let spacer = gtk::Box::builder().vexpand(true).build();
-    sidebar_box.append(&spacer);
+    sidebar_box.append(&sidebar_header);
+    sidebar_box.append(
+        &gtk::Separator::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .css_classes(["os-sidebar-top-sep"])
+            .build(),
+    );
+    sidebar_box.append(&sidebar_scroll);
     sidebar_box.append(&update_revealer);
+    sidebar_box.append(
+        &gtk::Separator::builder()
+            .orientation(gtk::Orientation::Horizontal)
+            .css_classes(["os-sidebar-bottom-sep"])
+            .build(),
+    );
     sidebar_box.append(&bottom_list);
 
     let main_hbox = gtk::Box::builder()
@@ -877,13 +1004,50 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
     main_hbox.append(&content_box);
 
     let toolbar_view = adw::ToolbarView::builder().content(&main_hbox).build();
-    toolbar_view.add_top_bar(&global_header);
 
+    let sidebar_box_w = sidebar_box.downgrade();
+    let brand_rev_w = brand_revealer.downgrade();
+    let sidebar_hdr_w = sidebar_header.downgrade();
     toggle_sidebar_btn.connect_toggled(move |btn| {
         let is_active = btn.is_active();
+        if let Some(sb) = sidebar_box_w.upgrade() {
+            if is_active {
+                sb.remove_css_class("os-sidebar-collapsed");
+            } else {
+                sb.add_css_class("os-sidebar-collapsed");
+            }
+        }
+        if let Some(br) = brand_rev_w.upgrade() {
+            br.set_reveal_child(is_active);
+            br.set_visible(is_active);
+        }
+        if let Some(sh) = sidebar_hdr_w.upgrade() {
+            sh.set_halign(if is_active {
+                gtk::Align::Fill
+            } else {
+                gtk::Align::Center
+            });
+        }
         for revealer in &sidebar_labels {
             if let Some(r) = revealer.upgrade() {
                 r.set_reveal_child(is_active);
+            }
+        }
+        for widget in &section_widgets {
+            if let Some(w) = widget.upgrade() {
+                if let Some(r) = w.downcast_ref::<gtk::Revealer>() {
+                    r.set_reveal_child(is_active);
+                }
+                w.set_visible(is_active);
+            }
+        }
+        for row_box in &nav_row_boxes {
+            if let Some(b) = row_box.upgrade() {
+                b.set_halign(if is_active {
+                    gtk::Align::Start
+                } else {
+                    gtk::Align::Center
+                });
             }
         }
     });
@@ -907,5 +1071,84 @@ fn render_ui(window: &adw::ApplicationWindow, initial_page: &str) {
                 apply_c(Some(check));
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod icon_tests {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    fn collect_rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    collect_rs_files(&p, out);
+                } else if p.extension().is_some_and(|e| e == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bundled_icons_cover_all_symbolic_literals() {
+        let gui_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
+        let overlay_src = gui_dir.join("../omen-overlay/src");
+        let svg_dir = gui_dir.join("assets/icons/scalable/actions");
+        let xml = std::fs::read_to_string(gui_dir.join("assets/icons.gresource.xml"))
+            .expect("icons.gresource.xml");
+
+        let mut files = Vec::new();
+        collect_rs_files(&gui_dir.join("src"), &mut files);
+        collect_rs_files(&overlay_src, &mut files);
+
+        let mut used = BTreeSet::new();
+        let mut non_os = Vec::new();
+        for f in files {
+            let txt = std::fs::read_to_string(&f).unwrap_or_default();
+            let mut rest = txt.as_str();
+            while let Some(start) = rest.find('"') {
+                rest = &rest[start + 1..];
+                let Some(end) = rest.find('"') else {
+                    break;
+                };
+                let lit = &rest[..end];
+                rest = &rest[end + 1..];
+                if lit.ends_with("-symbolic")
+                    && lit != "-symbolic"
+                    && !lit.contains(' ')
+                    && lit
+                        .chars()
+                        .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+                {
+                    if lit.starts_with("os-") {
+                        used.insert(lit.to_string());
+                    } else {
+                        non_os.push((f.display().to_string(), lit.to_string()));
+                    }
+                }
+            }
+        }
+
+        assert!(
+            non_os.is_empty(),
+            "Found non-bundled symbolic icon literals: {non_os:?}"
+        );
+        for name in used {
+            let svg = svg_dir.join(format!("{name}.svg"));
+            assert!(svg.exists(), "Missing SVG asset: {}", svg.display());
+            let content = std::fs::read_to_string(&svg).expect("read svg");
+            assert!(
+                !content.contains("stroke=") && !content.contains("fill=\"none\""),
+                "Symbolic icon must use pure filled paths (no stroke/fill=none): {}",
+                svg.display()
+            );
+            assert!(
+                xml.contains(&format!("scalable/actions/{name}.svg")),
+                "Missing gresource XML entry for {name}"
+            );
+        }
     }
 }

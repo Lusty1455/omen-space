@@ -8,7 +8,7 @@
 
   <p>
     <a href="https://github.com/omenspace/omen-space/releases/latest">
-      <img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.8.2-e11d48?style=flat-square" alt="版本 v2.8.2" />
+      <img src="https://img.shields.io/badge/%E7%89%88%E6%9C%AC-v2.9.0-e11d48?style=flat-square" alt="版本 v2.9.0" />
     </a>
     <a href="../../LICENSE">
       <img src="https://img.shields.io/badge/%E8%AE%B8%E5%8F%AF%E8%AF%81-GPL--3.0-10b981?style=flat-square" alt="许可证" />
@@ -93,27 +93,34 @@ sudo ./setup.sh uninstall   # 干净移除守护进程、界面与 DKMS 模块
 
 <p align="center">
   <img src="../../images/monitor.png" width="49%" alt="系统监控" />
-  <img src="../../images/undervolt.png" width="49%" alt="功耗与电池" />
+  <img src="../../images/network.png" width="49%" alt="网络与加速" />
 </p>
 <p align="center">
-  <img src="../../images/mux.png" width="49%" alt="显卡切换 (MUX)" />
+  <img src="../../images/undervolt.png" width="49%" alt="电池与充电限制" />
+  <img src="../../images/mux.png" width="49%" alt="MUX Switch" />
+</p>
+<p align="center">
   <img src="../../images/keyboard.png" width="49%" alt="RGB 灯效工作室" />
+  <img src="../../images/macro-keys.png" width="49%" alt="宏按键" />
 </p>
 <p align="center">
   <img src="../../images/appprofiles.png" width="49%" alt="应用配置管理器" />
+  <img src="../../images/security.png" width="49%" alt="安全与隐私" />
+</p>
+<p align="center">
   <img src="../../images/settings.png" width="49%" alt="设置中心" />
+  <img src="../../images/updater.png" width="49%" alt="设置 — 更新" />
 </p>
 
 <details>
-<summary><b>更多视图（快捷控制浮窗、更新、诊断与交互式 CLI）</b></summary>
+<summary><b>更多视图（诊断、快捷控制浮窗与交互式 CLI）</b></summary>
 <br />
 <p align="center">
-  <img src="../../images/updater.png" width="49%" alt="设置 — 更新" />
   <img src="../../images/diagnostic.png" width="49%" alt="设置 — 诊断" />
+  <img src="../../images/cli.png" width="49%" alt="交互式 CLI" />
 </p>
 <p align="center">
-  <img src="../../images/overlay.png" width="46%" alt="OMEN 快捷控制浮窗" />
-  <img src="../../images/cli.png" width="49%" alt="交互式 CLI" />
+  <img src="../../images/overlay.png" width="48%" alt="OMEN 快捷控制浮窗" />
 </p>
 </details>
 
@@ -132,11 +139,11 @@ sudo ./setup.sh uninstall   # 干净移除守护进程、界面与 DKMS 模块
 
 ---
 
-## v2.8.2 更新亮点
+## v2.9.0 更新亮点
 
-- **安全与隐私套件（`#489`，步骤 1–7）：** 新增侧边栏 **安全** 页面（`org.hp.omen.Security`、`omen-cli security`）、Polkit `everyday`/`sensitive` 分级授权、500 条变更历史、降压 60 秒试用保护、USB 摄像头与麦克风隐私控制、可选 BadUSB / TCP 监听告警，以及受 root 校验的 `/var/cache/omen-space/repo` 更新源构建机制。
-- **监控、独显与网络修复：** 新增 CPU（`#479`）与 GPU **频率** 遥测、外接显示器连接独显时的持续采样、`8C58` 独显 cTGP/PPAB 功耗释放修复（`#486`）、正常重启保留降压偏移、适配 WireGuard/Proton VPN 独立路由表的 Dual Force 避让逻辑，以及 Network Booster `waiting_for_network` 状态优化。
-- **机型数据库与组织迁移：** 正式迁移至 `omenspace` GitHub 组织；新增已验证机型 `8BC2`（Victus 16-r0xxx，`#481`）并启用 `878A` WMI 电池充电限制验证（`#474`）。
+- **界面重设计、内嵌图标与原生标题栏（`omen-gui`）：** 切换为系统原生窗口标题栏（`gtk::ApplicationWindow`），通过 GResource 内嵌 **63 个 Remix Icon（Apache-2.0）** 图标以保证各发行版显示一致；侧边栏分组并支持 56px 紧凑折叠栏，独立拆分 **网络** 与 **电池** 页面，更名为 **MUX Switch**，优化 **RGB Studio** 明暗主题适配以及 **设置**、**安全**、**宏按键** 与单页 **应用配置 / 网络** 布局。
+- **安全历史、稳定性与打包修复（`#543`、`omen-space-daemon`、`setup.sh`、`flake.nix`、`PKGBUILD`）：** 新增 `Security.ClearHistory` 接口与按钮、5 语言翻译与图标打包校验、守护进程启动/重启重试机制，并补全各发行版 `libudev-dev` 与 `glib-compile-resources` 构建依赖。
+- **驱动与崩溃修复（`driver/hp-wmi.c`、`omen-gui`）：** 同步上游 8 款 `hp-wmi` 机型及双通道 `pwm2` 支持与安全卸载逻辑，修复更新说明 `\0` 字节引发的 `GStrInteriorNulError` 崩溃、隐私页摄像头行间距以及网络页定时器泄漏。
 
 完整历史变更请参阅 [CHANGELOG.md](../../CHANGELOG.md)。
 
@@ -180,5 +187,5 @@ sudo ./setup.sh uninstall   # 干净移除守护进程、界面与 DKMS 模块
 
 ### 许可证
 
-基于 **GPL-3.0 许可证** 开源发布。  
+基于 **GPL-3.0-only 许可证** 开源发布。内嵌的 **Remix Icon** 图标基于 **Apache-2.0** 协议授权。  
 *免责声明：OMEN Space 是一个独立的开源项目，与 HP Inc. 无任何关联，亦未获得 HP Inc. 的认可。*

@@ -162,6 +162,23 @@ pub fn record(
     }
 }
 
+/// Clear all history entries in memory and persist the empty list.
+pub fn clear() -> Result<(), String> {
+    let Some(h) = HISTORY.get() else {
+        return Ok(());
+    };
+    let mut h = h.lock().map_err(|_| "history lock poisoned".to_string())?;
+    let empty = VecDeque::new();
+    match save(&h.path, &empty) {
+        Ok(()) => {
+            h.entries.clear();
+            h.dirty = false;
+            Ok(())
+        }
+        Err(e) => Err(format!("history: could not save {}: {e}", h.path.display())),
+    }
+}
+
 /// Newest first, at most `limit` (0 = all).
 pub fn latest(limit: usize) -> Vec<HistoryEntry> {
     let Some(h) = HISTORY.get() else {
@@ -299,6 +316,21 @@ mod tests {
         push(&mut q, e("SetOffset", 1, "omen-cli"));
         save(&path, &q).unwrap();
         assert_eq!(load(&path), q);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn clear_empties_entries_and_persists() {
+        let dir = std::env::temp_dir().join(format!("omen-hist-clear-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("history.json");
+        let mut q = VecDeque::new();
+        push(&mut q, e("SetOffset", 1, "omen-cli"));
+        save(&path, &q).unwrap();
+        q.clear();
+        save(&path, &q).unwrap();
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "[]");
+        assert!(load(&path).is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -139,15 +139,30 @@ install_dependencies() {
     echo "====================================="
     if command -v dnf &> /dev/null; then
         echo "Detected Fedora/RHEL. Installing dependencies via dnf..."
-        dnf install -y gcc pkgconf-pkg-config gtk4-devel libadwaita-devel gtk4-layer-shell-devel systemd-devel make kernel-devel kernel-headers dbus-devel dkms hidapi-devel
+        dnf install -y gcc pkgconf-pkg-config gtk4-devel libadwaita-devel gtk4-layer-shell-devel systemd-devel make kernel-devel kernel-headers dbus-devel dkms hidapi-devel glib2-devel
     elif command -v apt-get &> /dev/null; then
         echo "Detected Debian/Ubuntu. Installing dependencies via apt..."
         export DEBIAN_FRONTEND=noninteractive
         apt-get update -qq || apt-get update
         # FIX #252: libgtk4-layer-shell-dev is unavailable on some Linux Mint / older Ubuntu
         # versions where the package hasn't been backported yet. Install mandatory packages
-        # first, then try the layer-shell package gracefully so the build doesn't abort.
-        apt-get install -y build-essential pkg-config libgtk-4-dev libadwaita-1-dev libsystemd-dev libdbus-1-dev dkms linux-headers-$(uname -r) libhidapi-dev
+        # first (including libudev-dev explicitly), then kernel headers and layer-shell
+        # gracefully so a missing optional/kernel package never aborts mandatory build deps.
+        apt-get install -y build-essential pkg-config libgtk-4-dev libadwaita-1-dev libglib2.0-dev-bin libsystemd-dev libudev-dev libdbus-1-dev dkms libhidapi-dev
+        if ! pkg-config --exists libudev 2>/dev/null; then
+            echo "[!] libudev pkg-config entry not found; retrying libudev-dev install..."
+            apt-get install -y libudev-dev || {
+                echo "❌ ERROR: libudev-dev is required to build OMENSpace but could not be installed."
+                exit 1
+            }
+        fi
+        if ! apt-get install -y "linux-headers-$(uname -r)" 2>/dev/null; then
+            if apt-get install -y linux-headers-generic 2>/dev/null || apt-get install -y linux-headers-amd64 2>/dev/null; then
+                echo "[!] Warning: exact headers for $(uname -r) not found; installed generic headers instead."
+            else
+                echo "[!] Warning: kernel headers for $(uname -r) could not be installed. DKMS build may fail until headers are available."
+            fi
+        fi
         if apt-get install -y libgtk4-layer-shell-dev 2>/dev/null; then
             echo "[✓] libgtk4-layer-shell-dev installed."
         else
@@ -158,7 +173,7 @@ install_dependencies() {
         fi
     elif command -v pacman &> /dev/null; then
         echo "Detected Arch/Artix Linux (init: ${INIT_SYSTEM}). Installing dependencies via pacman..."
-        local ARCH_PKGS=(gcc pkgconf gtk4 libadwaita gtk4-layer-shell dbus base-devel dkms hidapi)
+        local ARCH_PKGS=(gcc pkgconf gtk4 libadwaita gtk4-layer-shell dbus base-devel dkms hidapi glib2-devel)
         if [[ "$INIT_SYSTEM" == "systemd" ]]; then
             ARCH_PKGS+=(systemd)
         fi
@@ -214,7 +229,7 @@ install_dependencies() {
         fi
     elif command -v zypper &> /dev/null; then
         echo "Detected openSUSE. Installing dependencies via zypper..."
-        zypper install -y gcc make pkgconfig gtk4-devel libadwaita-devel gtk4-layer-shell-devel systemd-devel dbus-1-devel kernel-devel dkms libhidapi-devel
+        zypper install -y gcc make pkgconfig gtk4-devel libadwaita-devel gtk4-layer-shell-devel systemd-devel dbus-1-devel kernel-devel dkms libhidapi-devel glib2-tools
     else
         echo "Warning: Unsupported package manager. Please ensure gcc, make, pkgconfig, gtk4, libadwaita, and hidapi dev packages are installed."
     fi
@@ -437,6 +452,7 @@ do_install() {
     mkdir -p /usr/libexec/omen-space
     mkdir -p /etc/omen-space
     mkdir -p /etc/dbus-1/system.d
+    mkdir -p /usr/share/dbus-1/system-services
     mkdir -p /etc/systemd/system
     mkdir -p /usr/lib/sysusers.d
     mkdir -p /usr/lib/udev/rules.d
@@ -476,6 +492,7 @@ do_install() {
     cp "${overlay_bin:-target/release/omen-overlay}" /usr/bin/
 
     install -m 644 data/org.hp.omen.conf /etc/dbus-1/system.d/
+    install -m 644 data/org.hp.omen.service /usr/share/dbus-1/system-services/
     mkdir -p /usr/share/polkit-1/actions
     install -m 644 data/org.hp.omen.policy /usr/share/polkit-1/actions/
     if [[ "$INIT_SYSTEM" == "systemd" ]]; then
@@ -577,7 +594,8 @@ EOF
     case "$INIT_SYSTEM" in
         systemd)
             systemctl daemon-reload
-            systemctl enable --now omen-space-daemon.service
+            systemctl enable omen-space-daemon.service
+            systemctl restart omen-space-daemon.service
             ;;
         openrc)
             rc-update add omen-space-daemon default 2>/dev/null || true
@@ -595,9 +613,15 @@ EOF
     echo " Installation Complete!"
     echo " Testing omen-cli connection to backend..."
     echo "====================================="
-    sleep 2 # Give daemon a moment to initialize on dbus
-
-    if /usr/bin/omen-cli system info; then
+    local cli_ok=0
+    for _ in $(seq 1 10); do
+        if /usr/bin/omen-cli system info; then
+            cli_ok=1
+            break
+        fi
+        sleep 0.5
+    done
+    if [ "$cli_ok" -eq 1 ]; then
         echo -e "\n✅ SUCCESS: CLI successfully communicated with the daemon!"
     else
         case "$INIT_SYSTEM" in
@@ -651,6 +675,7 @@ do_uninstall() {
     rm -rf /etc/omen-space
     rm -rf /var/lib/omen-space /var/lib/omen-space-daemon
     rm -f /etc/dbus-1/system.d/org.hp.omen.conf
+    rm -f /usr/share/dbus-1/system-services/org.hp.omen.service
     rm -f /usr/share/polkit-1/actions/org.hp.omen.policy
     rm -f /etc/systemd/system/omen-space-daemon.service
     rm -f /etc/init.d/omen-space-daemon

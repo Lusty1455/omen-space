@@ -23,8 +23,12 @@ use runner::{
 updater/mod.rs — Overhauled OmenSpace & Firmware Update Center
 ───────────────────────────────────────────────────────────── */
 
+fn sanitize_gtk_text(s: &str) -> String {
+    s.replace('\0', "")
+}
+
 pub(crate) fn build_embedded(
-    window: &adw::ApplicationWindow,
+    window: &gtk::ApplicationWindow,
     on_update_state_changed: Option<Rc<dyn Fn(Option<RemoteUpdateCheck>)>>,
 ) -> gtk::Box {
     let page = gtk::Box::builder()
@@ -59,7 +63,7 @@ pub(crate) fn build_embedded(
         .use_markup(false)
         .build();
     let app_icon = gtk::Image::builder()
-        .icon_name("application-x-executable-symbolic")
+        .icon_name("os-app-symbolic")
         .css_classes(["accent"])
         .pixel_size(28)
         .margin_end(12)
@@ -100,7 +104,7 @@ pub(crate) fn build_embedded(
     status_row.set_title(i18n::t("checking_updates_title"));
     status_row.set_subtitle(i18n::t("updater_checking_sub"));
     let status_icon = gtk::Image::builder()
-        .icon_name("emblem-synchronizing-symbolic")
+        .icon_name("os-refresh-symbolic")
         .pixel_size(24)
         .margin_end(12)
         .build();
@@ -119,7 +123,7 @@ pub(crate) fn build_embedded(
     action_box.append(&check_spinner);
 
     let check_btn = gtk::Button::builder()
-        .icon_name("view-refresh-symbolic")
+        .icon_name("os-refresh-symbolic")
         .tooltip_text(i18n::t("check_updates"))
         .valign(gtk::Align::Center)
         .build();
@@ -151,7 +155,7 @@ pub(crate) fn build_embedded(
         .visible(false)
         .build();
     let changelog_icon = gtk::Image::builder()
-        .icon_name("text-x-generic-symbolic")
+        .icon_name("os-file-symbolic")
         .pixel_size(20)
         .margin_end(8)
         .build();
@@ -220,20 +224,20 @@ pub(crate) fn build_embedded(
         .build();
 
     let copy_log_btn = gtk::Button::builder()
-        .icon_name("edit-copy-symbolic")
+        .icon_name("os-copy-symbolic")
         .label(i18n::t("updater_copy_log_btn"))
         .build();
     post_btn_box.append(&copy_log_btn);
 
     let retry_btn = gtk::Button::builder()
-        .icon_name("view-refresh-symbolic")
+        .icon_name("os-refresh-symbolic")
         .label(i18n::t("updater_retry_btn"))
         .visible(false)
         .build();
     post_btn_box.append(&retry_btn);
 
     let restart_app_btn = gtk::Button::builder()
-        .icon_name("system-reboot-symbolic")
+        .icon_name("os-reboot-symbolic")
         .label(i18n::t("updater_restart_app_btn"))
         .css_classes(["suggested-action", "pill"])
         .visible(false)
@@ -250,7 +254,7 @@ pub(crate) fn build_embedded(
         .expanded(false)
         .build();
     let term_icon = gtk::Image::builder()
-        .icon_name("utilities-terminal-symbolic")
+        .icon_name("os-terminal-symbolic")
         .pixel_size(20)
         .margin_end(8)
         .build();
@@ -383,16 +387,16 @@ pub(crate) fn build_embedded(
             let package_managed = res.installed_package.is_some();
 
             if let Some(err) = res.error {
-                status_icon_c.set_icon_name(Some("dialog-warning-symbolic"));
+                status_icon_c.set_icon_name(Some("os-warning-symbolic"));
                 status_row_c.set_title(i18n::t("update_failed"));
-                status_row_c.set_subtitle(&err);
+                status_row_c.set_subtitle(&sanitize_gtk_text(&err));
                 reinstall_btn_c.set_visible(!package_managed);
                 update_now_btn_c.set_visible(false);
                 return;
             }
 
             if res.update_available {
-                status_icon_c.set_icon_name(Some("software-update-available-symbolic"));
+                status_icon_c.set_icon_name(Some("os-download-symbolic"));
                 let title = if res.commits_ahead > 0 {
                     format!(
                         "{} (v{} • #{} — {} {})",
@@ -428,12 +432,13 @@ pub(crate) fn build_embedded(
                     &res.remote_ver,
                     &res.remote_short,
                 );
-                changelog_label_c.set_label(&res.changelog);
+                let safe_changelog = sanitize_gtk_text(&res.changelog);
+                changelog_label_c.set_label(&safe_changelog);
                 changelog_expander_c.set_subtitle(&format!("v{iv} (#{is}) ➔ v{rv} (#{rs})"));
                 changelog_expander_c.set_visible(true);
                 changelog_expander_c.set_expanded(true);
             } else {
-                status_icon_c.set_icon_name(Some("object-select-symbolic"));
+                status_icon_c.set_icon_name(Some("os-check-symbolic"));
                 status_row_c.set_title(i18n::t("updater_up_to_date_title"));
                 status_row_c.set_subtitle(&format!(
                     "{} (v{} • #{})",
@@ -444,9 +449,10 @@ pub(crate) fn build_embedded(
                 update_now_btn_c.set_visible(false);
                 reinstall_btn_c.set_visible(!package_managed);
 
-                if !res.changelog.is_empty() {
+                let safe_changelog = sanitize_gtk_text(&res.changelog);
+                if !safe_changelog.is_empty() {
                     let sub = format!("v{} • #{}", res.installed_ver, res.remote_short);
-                    changelog_label_c.set_label(&res.changelog);
+                    changelog_label_c.set_label(&safe_changelog);
                     changelog_expander_c.set_subtitle(&sub);
                     changelog_expander_c.set_visible(true);
                     changelog_expander_c.set_expanded(false);
@@ -487,7 +493,7 @@ pub(crate) fn build_embedded(
                 row.set_subtitle(i18n::t("updater_checking_sub"));
             }
             if let Some(icon) = status_icon.upgrade() {
-                icon.set_icon_name(Some("emblem-synchronizing-symbolic"));
+                icon.set_icon_name(Some("os-refresh-symbolic"));
             }
 
             let apply_c = apply_check_result.clone();
@@ -673,9 +679,9 @@ pub(crate) fn build_embedded(
     });
     let dkms_icon = gtk::Image::builder()
         .icon_name(if dkms_loaded {
-            "object-select-symbolic"
+            "os-check-symbolic"
         } else {
-            "dialog-warning-symbolic"
+            "os-warning-symbolic"
         })
         .pixel_size(24)
         .margin_end(12)
@@ -701,7 +707,7 @@ pub(crate) fn build_embedded(
                 match run_driver_repair().await {
                     Ok(()) => {
                         row.set_subtitle(i18n::t("updater_dkms_loaded"));
-                        icon.set_icon_name(Some("object-select-symbolic"));
+                        icon.set_icon_name(Some("os-check-symbolic"));
                         btn.set_visible(false);
                     }
                     Err(msg) => {
@@ -720,7 +726,7 @@ pub(crate) fn build_embedded(
     }
     fw_group.add(&dkms_row);
 
-    let icons = ["computer-symbolic", "cpu", "video-display-symbolic"];
+    let icons = ["os-computer-symbolic", "cpu", "os-display-symbolic"];
     for (i, (device, ver)) in [
         ("HP BIOS", specs.bios_version.as_str()),
         ("HP EC Firmware", specs.ec_version.as_str()),
@@ -747,7 +753,7 @@ pub(crate) fn build_embedded(
         .subtitle(i18n::t("scan_fwupd_sub"))
         .build();
     let fwupd_icon = gtk::Image::builder()
-        .icon_name("system-software-update-symbolic")
+        .icon_name("os-download-symbolic")
         .pixel_size(24)
         .margin_end(12)
         .build();
@@ -771,7 +777,7 @@ pub(crate) fn build_embedded(
     page
 }
 
-fn show_firmware_update_modal(window: &adw::ApplicationWindow) {
+fn show_firmware_update_modal(window: &gtk::ApplicationWindow) {
     let dialog = adw::MessageDialog::builder()
         .heading(i18n::t("scan_fwupd"))
         .body(i18n::t("checking_updates_body"))
@@ -888,5 +894,11 @@ mod tests {
 
         let check_v = make_check("2.6.2", "v2.6.2", "");
         assert_eq!(format_update_badge(&check_v), "v2.6.2");
+    }
+
+    #[test]
+    fn test_sanitize_gtk_text_strips_interior_nul() {
+        assert_eq!(super::sanitize_gtk_text("hello\0world\0!"), "helloworld!");
+        assert_eq!(super::sanitize_gtk_text("clean text"), "clean text");
     }
 }

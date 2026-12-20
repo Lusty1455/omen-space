@@ -23,6 +23,17 @@ struct SharedState {
     config: RefCell<MacroConfig>,
     layer: Cell<usize>,
     rows: RefCell<Vec<glib::WeakRef<adw::ActionRow>>>,
+    keycaps: RefCell<Vec<glib::WeakRef<gtk::Label>>>,
+    clear_btns: RefCell<Vec<glib::WeakRef<gtk::Button>>>,
+}
+
+fn row_icon(icon_name: &str) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes(["os-settings-row-icon"])
+        .valign(gtk::Align::Center)
+        .build()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -65,21 +76,21 @@ impl ManualModifiers {
     }
 }
 
-fn dialog_toplevel(dialog: &adw::Window) -> Option<gdk::Toplevel> {
+fn dialog_toplevel(dialog: &gtk::Window) -> Option<gdk::Toplevel> {
     if !dialog.is_realized() {
         return None;
     }
     dialog.surface().downcast::<gdk::Toplevel>().ok()
 }
 
-fn inhibit_system_shortcuts(dialog: &adw::Window) {
+fn inhibit_system_shortcuts(dialog: &gtk::Window) {
     if let Some(toplevel) = dialog_toplevel(dialog) {
         let event: Option<&gdk::Event> = None;
         toplevel.inhibit_system_shortcuts(event);
     }
 }
 
-fn restore_system_shortcuts(dialog: &adw::Window) {
+fn restore_system_shortcuts(dialog: &gtk::Window) {
     if let Some(toplevel) = dialog_toplevel(dialog) {
         toplevel.restore_system_shortcuts();
     }
@@ -230,7 +241,7 @@ fn match_tier_hint(snap: &HardwareSnapshot, tier: HardwareMatchTier) -> String {
     }
 }
 
-fn build_models_group(expanded_by_default: bool) -> adw::PreferencesGroup {
+fn build_models_group(expanded_by_default: bool) -> (adw::PreferencesGroup, adw::ExpanderRow) {
     let group = adw::PreferencesGroup::builder()
         .title(i18n::t("macro_models_group"))
         .build();
@@ -240,27 +251,32 @@ fn build_models_group(expanded_by_default: bool) -> adw::PreferencesGroup {
         .subtitle(i18n::t("macro_models_expander_sub"))
         .expanded(expanded_by_default)
         .build();
+    expander.add_prefix(&row_icon("os-computer-symbolic"));
 
-    let rows: [(&str, &str, &str, &str); 4] = [
+    let rows: [(&str, &str, &str, &str, &str); 4] = [
         (
+            "os-check-circle-symbolic",
             "macro_models_verified_title",
             "macro_models_verified_sub",
             "macro_tier_verified_badge",
             "badge-ok",
         ),
         (
+            "os-star-symbolic",
             "macro_models_tier1_title",
             "macro_models_tier1_sub",
             "macro_tier_priority1_badge",
             "badge-ok",
         ),
         (
+            "os-warning-symbolic",
             "macro_models_tier2_title",
             "macro_models_tier2_sub",
             "macro_tier_priority2_badge",
             "badge-warn",
         ),
         (
+            "os-ban-symbolic",
             "macro_models_na_title",
             "macro_models_na_sub",
             "macro_tier_not_applicable_badge",
@@ -268,11 +284,12 @@ fn build_models_group(expanded_by_default: bool) -> adw::PreferencesGroup {
         ),
     ];
 
-    for (title_key, sub_key, badge_key, badge_css) in rows {
+    for (icon_name, title_key, sub_key, badge_key, badge_css) in rows {
         let row = adw::ActionRow::builder()
             .title(i18n::t(title_key))
             .subtitle(i18n::t(sub_key))
             .build();
+        row.add_prefix(&row_icon(icon_name));
         let badge = gtk::Label::builder()
             .label(i18n::t(badge_key))
             .css_classes([badge_css])
@@ -283,7 +300,7 @@ fn build_models_group(expanded_by_default: bool) -> adw::PreferencesGroup {
     }
 
     group.add(&expander);
-    group
+    (group, expander)
 }
 
 fn open_guide_dialog(
@@ -291,7 +308,7 @@ fn open_guide_dialog(
     initial_step: usize,
     banner_w: Option<glib::WeakRef<gtk::Box>>,
 ) {
-    let dialog = adw::Window::builder()
+    let dialog = gtk::Window::builder()
         .title(i18n::t("macro_guide_dialog_title"))
         .modal(true)
         .default_width(540)
@@ -349,22 +366,22 @@ fn open_guide_dialog(
 
     let steps: [(&str, &str, &str); GUIDE_STEP_COUNT] = [
         (
-            "input-keyboard-symbolic",
+            "os-keyboard-symbolic",
             "macro_guide_s1_title",
             "macro_guide_s1_body",
         ),
         (
-            "media-record-symbolic",
+            "os-record-symbolic",
             "macro_guide_s2_title",
             "macro_guide_s2_body",
         ),
         (
-            "document-save-symbolic",
+            "os-save-symbolic",
             "macro_guide_s3_title",
             "macro_guide_s3_body",
         ),
         (
-            "computer-symbolic",
+            "os-computer-symbolic",
             "macro_guide_s4_title",
             "macro_guide_s4_body",
         ),
@@ -440,7 +457,7 @@ fn open_guide_dialog(
     nav_row.append(&next_btn);
     root.append(&nav_row);
 
-    dialog.set_content(Some(&root));
+    dialog.set_child(Some(&root));
 
     let current_step = Rc::new(Cell::new(initial_step.min(GUIDE_STEP_COUNT - 1)));
     let dot_weaks: Vec<glib::WeakRef<gtk::Label>> =
@@ -942,7 +959,7 @@ pub fn build_page() -> gtk::Box {
     );
     let title_spacer = gtk::Box::builder().hexpand(true).build();
     let guide_btn_content = adw::ButtonContent::builder()
-        .icon_name("help-about-symbolic")
+        .icon_name("os-help-symbolic")
         .label(i18n::t("macro_guide_btn"))
         .build();
     let guide_btn = gtk::Button::builder()
@@ -969,8 +986,9 @@ pub fn build_page() -> gtk::Box {
         .css_classes(["os-panel"])
         .build();
     let banner_icon = gtk::Image::builder()
-        .icon_name("dialog-information-symbolic")
+        .icon_name("os-info-symbolic")
         .pixel_size(22)
+        .css_classes(["accent"])
         .valign(gtk::Align::Center)
         .build();
     let banner_text = gtk::Box::builder()
@@ -1035,6 +1053,8 @@ pub fn build_page() -> gtk::Box {
         config: RefCell::new(MacroConfig::default()),
         layer: Cell::new(0),
         rows: RefCell::new(Vec::with_capacity(MACRO_KEYS_PER_LAYER)),
+        keycaps: RefCell::new(Vec::with_capacity(MACRO_KEYS_PER_LAYER)),
+        clear_btns: RefCell::new(Vec::with_capacity(MACRO_KEYS_PER_LAYER)),
     });
 
     let refresh_rows: Rc<dyn Fn()> = {
@@ -1043,17 +1063,28 @@ pub fn build_page() -> gtk::Box {
             let layer = state.layer.get();
             let config = state.config.borrow();
             let rows = state.rows.borrow();
+            let keycaps = state.keycaps.borrow();
+            let clear_btns = state.clear_btns.borrow();
             for (idx, row_w) in rows.iter().enumerate() {
-                let Some(row) = row_w.upgrade() else {
-                    continue;
-                };
-                let subtitle = config
+                let binding = config
                     .layers
                     .get(layer)
-                    .and_then(|layer_bindings| layer_bindings.get(idx))
-                    .map(|binding| binding_label(binding, idx))
-                    .unwrap_or_default();
-                row.set_subtitle(&subtitle);
+                    .and_then(|layer_bindings| layer_bindings.get(idx));
+                let is_custom = binding.is_some_and(|b| !matches!(b, MacroBinding::Default));
+                if let Some(row) = row_w.upgrade() {
+                    let label = binding.map(|b| binding_label(b, idx)).unwrap_or_default();
+                    row.set_title(&label);
+                }
+                if let Some(cap) = keycaps.get(idx).and_then(|w| w.upgrade()) {
+                    if is_custom {
+                        cap.set_css_classes(&["os-macro-keycap", "os-macro-keycap-active"]);
+                    } else {
+                        cap.set_css_classes(&["os-macro-keycap"]);
+                    }
+                }
+                if let Some(btn) = clear_btns.get(idx).and_then(|w| w.upgrade()) {
+                    btn.set_sensitive(is_custom);
+                }
             }
         })
     };
@@ -1064,23 +1095,22 @@ pub fn build_page() -> gtk::Box {
         .build();
     editor_container.set_visible(false);
 
-    let controls_group = adw::PreferencesGroup::new();
-
-    let layer_row = adw::ActionRow::builder()
-        .title(i18n::t("macro_layer_title"))
-        .subtitle(i18n::t("macro_layer_sub"))
+    let layer_bar = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(6)
         .build();
     let layer_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(0)
-        .valign(gtk::Align::Center)
-        .css_classes(["linked"])
+        .halign(gtk::Align::Start)
+        .css_classes(["curve-pill"])
         .build();
     let mut layer_buttons: Vec<gtk::ToggleButton> = Vec::with_capacity(MACRO_LAYERS);
     for idx in 0..MACRO_LAYERS {
         let label = layer_tab_label(idx);
         let btn = gtk::ToggleButton::builder()
             .label(&label)
+            .css_classes(["curve-pill-btn"])
             .active(idx == 0)
             .build();
         if let Some(first) = layer_buttons.first() {
@@ -1102,20 +1132,19 @@ pub fn build_page() -> gtk::Box {
             refresh_c();
         });
     }
-    layer_row.add_suffix(&layer_box);
-    controls_group.add(&layer_row);
+    layer_bar.append(&layer_box);
+    editor_container.append(&layer_bar);
 
-    let reset_btn = gtk::Button::builder()
+    let reset_content = adw::ButtonContent::builder()
+        .icon_name("os-undo-symbolic")
         .label(i18n::t("macro_reset_all"))
+        .build();
+    let reset_btn = gtk::Button::builder()
+        .child(&reset_content)
+        .css_classes(["flat", "destructive-action"])
+        .tooltip_text(i18n::t("macro_reset_all_sub"))
         .valign(gtk::Align::Center)
         .build();
-    let reset_row = adw::ActionRow::builder()
-        .title(i18n::t("macro_reset_all"))
-        .subtitle(i18n::t("macro_reset_all_sub"))
-        .build();
-    reset_row.add_suffix(&reset_btn);
-    controls_group.add(&reset_row);
-    editor_container.append(&controls_group);
 
     {
         let reset_w = reset_btn.downgrade();
@@ -1158,27 +1187,52 @@ pub fn build_page() -> gtk::Box {
 
     let macro_group = adw::PreferencesGroup::builder()
         .title(i18n::t("macro_keys_group"))
+        .description(i18n::t("macro_layer_sub"))
         .build();
+    macro_group.set_header_suffix(Some(&reset_btn));
     for key_idx in 0..MACRO_KEYS_PER_LAYER {
-        let initial_subtitle = state
+        let initial_binding = state
             .config
             .borrow()
             .layers
             .first()
             .and_then(|layer_bindings| layer_bindings.get(key_idx))
+            .cloned();
+        let is_custom = initial_binding
+            .as_ref()
+            .is_some_and(|b| !matches!(b, MacroBinding::Default));
+        let initial_label = initial_binding
+            .as_ref()
             .map(|binding| binding_label(binding, key_idx))
             .unwrap_or_default();
+        let keycap = gtk::Label::builder()
+            .label(format!("P{}", key_idx + 1))
+            .css_classes(if is_custom {
+                vec!["os-macro-keycap", "os-macro-keycap-active"]
+            } else {
+                vec!["os-macro-keycap"]
+            })
+            .halign(gtk::Align::Center)
+            .valign(gtk::Align::Center)
+            .build();
         let row = adw::ActionRow::builder()
-            .title(format!("P{}", key_idx + 1))
-            .subtitle(&initial_subtitle)
+            .title(&initial_label)
             .use_markup(false)
             .build();
-        let record_btn = gtk::Button::builder()
+        row.add_prefix(&keycap);
+        let record_content = adw::ButtonContent::builder()
+            .icon_name("os-record-symbolic")
             .label(i18n::t("macro_record"))
+            .build();
+        let record_btn = gtk::Button::builder()
+            .child(&record_content)
             .valign(gtk::Align::Center)
             .build();
         let clear_btn = gtk::Button::builder()
-            .label(i18n::t("macro_clear"))
+            .icon_name("os-clear-symbolic")
+            .css_classes(["flat"])
+            .tooltip_text(i18n::t("macro_clear"))
+            .sensitive(is_custom)
             .valign(gtk::Align::Center)
             .build();
         let suffix = gtk::Box::builder()
@@ -1190,6 +1244,8 @@ pub fn build_page() -> gtk::Box {
         suffix.append(&clear_btn);
         row.add_suffix(&suffix);
         state.rows.borrow_mut().push(row.downgrade());
+        state.keycaps.borrow_mut().push(keycap.downgrade());
+        state.clear_btns.borrow_mut().push(clear_btn.downgrade());
         macro_group.add(&row);
 
         {
@@ -1262,7 +1318,6 @@ pub fn build_page() -> gtk::Box {
         }
     }
     editor_container.append(&macro_group);
-    editor_container.append(&build_models_group(false));
     page.append(&editor_container);
 
     let unsupported_container = gtk::Box::builder()
@@ -1279,8 +1334,13 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("macro_detect_title"))
         .subtitle(i18n::t("macro_detect_loading"))
         .build();
-    let recheck_btn = gtk::Button::builder()
+    detect_row.add_prefix(&row_icon("os-computer-symbolic"));
+    let recheck_content = adw::ButtonContent::builder()
+        .icon_name("os-refresh-symbolic")
         .label(i18n::t("macro_detect_recheck"))
+        .build();
+    let recheck_btn = gtk::Button::builder()
+        .child(&recheck_content)
         .valign(gtk::Align::Center)
         .build();
     detect_row.add_suffix(&recheck_btn);
@@ -1290,6 +1350,7 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("macro_models_group"))
         .subtitle(i18n::t("macro_detect_loading"))
         .build();
+    match_row.add_prefix(&row_icon("os-star-symbolic"));
     let match_badge = gtk::Label::builder()
         .label(i18n::t("macro_tier_unknown_badge"))
         .css_classes(["badge-neutral"])
@@ -1302,6 +1363,7 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("macro_live_title"))
         .subtitle(i18n::t("macro_live_sub"))
         .build();
+    live_row.add_prefix(&row_icon("os-keyboard-symbolic"));
     let live_badge = gtk::Label::builder()
         .label(i18n::t("macro_live_waiting"))
         .css_classes(["badge-neutral"])
@@ -1310,38 +1372,67 @@ pub fn build_page() -> gtk::Box {
     live_row.add_suffix(&live_badge);
     detect_group.add(&live_row);
 
+    unsupported_container.append(&detect_group);
+
+    let optin_group = adw::PreferencesGroup::builder()
+        .title(i18n::t("macro_optin_title"))
+        .description(i18n::t("macro_optin_sub"))
+        .build();
+
     let optin_row = adw::ActionRow::builder()
         .title(i18n::t("macro_optin_title"))
-        .subtitle(i18n::t("macro_optin_sub"))
         .build();
+    optin_row.add_prefix(&row_icon("os-terminal-symbolic"));
     let optin_actions = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(6)
         .valign(gtk::Align::Center)
         .build();
-    let copy_btn = gtk::Button::builder()
+    let copy_content = adw::ButtonContent::builder()
+        .icon_name("os-copy-symbolic")
         .label(i18n::t("macro_optin_copy"))
+        .build();
+    let copy_btn = gtk::Button::builder()
+        .child(&copy_content)
         .valign(gtk::Align::Center)
         .build();
-    let submit_btn = gtk::Button::builder()
+    let submit_content = adw::ButtonContent::builder()
+        .icon_name("os-send-symbolic")
         .label(i18n::t("macro_optin_submit"))
+        .build();
+    let submit_btn = gtk::Button::builder()
+        .child(&submit_content)
+        .css_classes(["suggested-action"])
         .valign(gtk::Align::Center)
         .build();
     optin_actions.append(&copy_btn);
     optin_actions.append(&submit_btn);
     optin_row.add_suffix(&optin_actions);
-    detect_group.add(&optin_row);
+    optin_group.add(&optin_row);
 
-    let cmd_row = adw::ActionRow::builder()
-        .title(MACRO_OPTIN_CMD)
-        .use_markup(false)
-        .css_classes(["os-mono"])
+    let cmd_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .css_classes(["os-macro-cmd-box"])
+        .margin_top(8)
         .build();
-    detect_group.add(&cmd_row);
+    let cmd_label = gtk::Label::builder()
+        .label(MACRO_OPTIN_CMD)
+        .css_classes(["os-mono", "dim-label"])
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .selectable(true)
+        .xalign(0.0)
+        .halign(gtk::Align::Start)
+        .hexpand(true)
+        .build();
+    cmd_box.append(&cmd_label);
 
-    unsupported_container.append(&detect_group);
-    unsupported_container.append(&build_models_group(true));
+    unsupported_container.append(&optin_group);
+    unsupported_container.append(&cmd_box);
     page.append(&unsupported_container);
+
+    let (models_group, models_expander) = build_models_group(false);
+    page.append(&models_group);
 
     copy_btn.connect_clicked(move |button| {
         if let Some(display) = gdk::Display::default() {
@@ -1451,6 +1542,7 @@ pub fn build_page() -> gtk::Box {
         let recheck_w = recheck_btn.downgrade();
         let editor_w = editor_container.downgrade();
         let unsupported_w = unsupported_container.downgrade();
+        let models_exp_w = models_expander.downgrade();
         let update_detect_c = update_detect_rows.clone();
         let live_badge_w = live_badge.downgrade();
         let support_c = support_state.clone();
@@ -1461,6 +1553,7 @@ pub fn build_page() -> gtk::Box {
             let btn_w = recheck_w.clone();
             let editor_w = editor_w.clone();
             let unsupported_w = unsupported_w.clone();
+            let models_exp_w = models_exp_w.clone();
             let update_detect_c = update_detect_c.clone();
             let live_badge_w = live_badge_w.clone();
             let support_c = support_c.clone();
@@ -1475,6 +1568,9 @@ pub fn build_page() -> gtk::Box {
                 support_c.set(supported);
                 let snap = hardware_snapshot();
                 update_detect_c(&snap);
+                if let Some(exp) = models_exp_w.upgrade() {
+                    exp.set_expanded(!supported);
+                }
                 if supported {
                     if let Some(editor) = editor_w.upgrade() {
                         editor.set_visible(true);
@@ -1509,6 +1605,7 @@ pub fn build_page() -> gtk::Box {
     {
         let editor_w = editor_container.downgrade();
         let unsupported_w = unsupported_container.downgrade();
+        let models_exp_w = models_expander.downgrade();
         let update_detect_c = update_detect_rows.clone();
         let live_badge_w = live_badge.downgrade();
         let support_c = support_state.clone();
@@ -1521,6 +1618,9 @@ pub fn build_page() -> gtk::Box {
             .await
             .unwrap_or(false);
             support_c.set(supported);
+            if let Some(exp) = models_exp_w.upgrade() {
+                exp.set_expanded(!supported);
+            }
             if supported {
                 if let Some(editor) = editor_w.upgrade() {
                     editor.set_visible(true);
@@ -1564,7 +1664,7 @@ fn open_recorder(
         .map(|binding| binding_label(binding, key_idx))
         .unwrap_or_default();
 
-    let dialog = adw::Window::builder()
+    let dialog = gtk::Window::builder()
         .title(i18n::t("macro_recorder_title"))
         .modal(true)
         .default_width(460)
@@ -1718,7 +1818,7 @@ fn open_recorder(
     buttons.append(&cancel_btn);
     content.append(&buttons);
 
-    dialog.set_content(Some(&content));
+    dialog.set_child(Some(&content));
     content.set_focusable(true);
 
     let rec = Rc::new(RecorderState {

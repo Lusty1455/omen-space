@@ -97,6 +97,32 @@ fn small_label(text: &str, classes: &[&str]) -> gtk::Label {
         .build()
 }
 
+fn row_icon(icon_name: &str) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes(["os-settings-row-icon"])
+        .valign(gtk::Align::Center)
+        .build()
+}
+
+fn check_icon(id: &str) -> &'static str {
+    match id {
+        "authorization" => "os-key-symbolic",
+        "secure_boot" => "os-security-symbolic",
+        "module_signing" => "os-certificate-symbolic",
+        "tpm" | "bios" => "os-computer-symbolic",
+        "lockdown" => "os-lock-symbolic",
+        "cpu_vulnerabilities" => "os-settings-symbolic",
+        "firmware" => "os-download-symbolic",
+        "disk_encryption" => "os-storage-symbolic",
+        "firewall" => "os-ethernet-symbolic",
+        "undervolt" => "os-battery-symbolic",
+        "updates" => "os-download-symbolic",
+        _ => "os-shield-symbolic",
+    }
+}
+
 fn build_row(c: &SecurityCheck) -> gtk::Widget {
     let (title, desc, fix) = match keys(&c.id) {
         Some((t, d, f)) => (i18n::t(t).to_string(), i18n::t(d), Some(i18n::t(f))),
@@ -139,6 +165,7 @@ fn build_row(c: &SecurityCheck) -> gtk::Widget {
             .title(title)
             .subtitle(desc)
             .build();
+        row.add_prefix(&row_icon(check_icon(&c.id)));
         row.add_suffix(&badge);
         return row.upcast();
     }
@@ -146,6 +173,7 @@ fn build_row(c: &SecurityCheck) -> gtk::Widget {
         .title(title)
         .subtitle(desc)
         .build();
+    row.add_prefix(&row_icon(check_icon(&c.id)));
     row.add_suffix(&badge);
     row.add_row(&body);
     row.upcast()
@@ -192,6 +220,18 @@ fn build_history_row(e: &HistoryEntry) -> gtk::Widget {
         .subtitle(glib::markup_escape_text(&sub).as_str())
         .subtitle_lines(2)
         .build();
+    let is_denied = e.outcome.starts_with("denied");
+    let prefix = if is_denied {
+        gtk::Image::builder()
+            .icon_name("os-warning-symbolic")
+            .pixel_size(18)
+            .css_classes(["os-settings-row-icon", "error"])
+            .valign(gtk::Align::Center)
+            .build()
+    } else {
+        row_icon("os-check-symbolic")
+    };
+    row.add_prefix(&prefix);
     let (class, text) = outcome_badge(&e.outcome);
     row.add_suffix(
         &gtk::Label::builder()
@@ -254,43 +294,123 @@ pub fn build_page() -> gtk::Box {
         .build();
     page.append(&error);
 
-    // ── Privacy (step 5) ───────────────────────────────────────
-    page.append(&crate::privacy_ui::build_group());
-    page.append(&crate::alerts_ui::build_group());
+    // ── Segmented pill tabs ────────────────────────────────────
+    let tab_bar = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(0)
+        .css_classes(["curve-pill"])
+        .halign(gtk::Align::Start)
+        .build();
+    let tab_protection = gtk::ToggleButton::builder()
+        .label(i18n::t("sec_tab_protection"))
+        .css_classes(["curve-pill-btn"])
+        .active(true)
+        .build();
+    let tab_status = gtk::ToggleButton::builder()
+        .label(i18n::t("sec_group_status"))
+        .css_classes(["curve-pill-btn"])
+        .group(&tab_protection)
+        .build();
+    let tab_history = gtk::ToggleButton::builder()
+        .label(i18n::t("sec_history_title"))
+        .css_classes(["curve-pill-btn"])
+        .group(&tab_protection)
+        .build();
+    tab_bar.append(&tab_protection);
+    tab_bar.append(&tab_status);
+    tab_bar.append(&tab_history);
+    page.append(&tab_bar);
+
+    let stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .transition_duration(160)
+        .vhomogeneous(false)
+        .build();
+    page.append(&stack);
+
+    for (btn, name) in [
+        (&tab_protection, "protection"),
+        (&tab_status, "status"),
+        (&tab_history, "history"),
+    ] {
+        let stack_w = stack.downgrade();
+        btn.connect_toggled(move |b| {
+            if b.is_active() {
+                if let Some(s) = stack_w.upgrade() {
+                    s.set_visible_child_name(name);
+                }
+            }
+        });
+    }
+
+    // ── Protection: Privacy + Alerts ───────────────────────────
+    let protection_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .build();
+    protection_box.append(&crate::privacy_ui::build_group());
+    protection_box.append(&crate::alerts_ui::build_group());
+    stack.add_named(&protection_box, Some("protection"));
 
     // ── Status list ────────────────────────────────────────────
+    let status_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .build();
     let group = adw::PreferencesGroup::builder()
         .title(i18n::t("sec_group_status"))
         .build();
-    let fw_btn = gtk::Button::builder()
+    let fw_content = adw::ButtonContent::builder()
+        .icon_name("os-refresh-symbolic")
         .label(i18n::t("sec_check_firmware"))
+        .build();
+    let fw_btn = gtk::Button::builder()
+        .child(&fw_content)
         .css_classes(["flat"])
         .valign(gtk::Align::Center)
         .build();
     group.set_header_suffix(Some(&fw_btn));
-    page.append(&group);
+    status_box.append(&group);
 
     let footer = gtk::Label::builder()
         .css_classes(["dim-label", "caption"])
         .halign(gtk::Align::Start)
         .visible(false)
         .build();
-    page.append(&footer);
+    status_box.append(&footer);
+    stack.add_named(&status_box, Some("status"));
 
     // ── Change history (step 3) ────────────────────────────────
+    let history_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .build();
     let hist_group = adw::PreferencesGroup::builder()
         .title(i18n::t("sec_history_title"))
         .description(i18n::t("sec_history_desc"))
         .build();
-    page.append(&hist_group);
+    let clear_content = adw::ButtonContent::builder()
+        .icon_name("os-trash-symbolic")
+        .label(i18n::t("sec_history_clear"))
+        .build();
+    let clear_btn = gtk::Button::builder()
+        .child(&clear_content)
+        .css_classes(["flat", "destructive-action"])
+        .valign(gtk::Align::Center)
+        .sensitive(false)
+        .build();
+    hist_group.set_header_suffix(Some(&clear_btn));
+    history_box.append(&hist_group);
+    stack.add_named(&history_box, Some("history"));
     let hist_rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
     let show_history: Rc<dyn Fn(Result<Vec<HistoryEntry>, String>)> = {
-        let (g, rows) = (hist_group.clone(), hist_rows.clone());
+        let (g, rows, btn) = (hist_group.clone(), hist_rows.clone(), clear_btn.clone());
         Rc::new(move |res| {
             for r in rows.borrow_mut().drain(..) {
                 g.remove(&r);
             }
             let entries = res.unwrap_or_default();
+            btn.set_sensitive(!entries.is_empty());
             if entries.is_empty() {
                 let r: gtk::Widget = adw::ActionRow::builder()
                     .title(i18n::t("sec_history_empty"))
@@ -306,6 +426,22 @@ pub fn build_page() -> gtk::Box {
             }
         })
     };
+    {
+        let show_history = show_history.clone();
+        clear_btn.connect_clicked(move |btn| {
+            btn.set_sensitive(false);
+            let (show_history, btn) = (show_history.clone(), btn.clone());
+            glib::spawn_future_local(async move {
+                match on_runtime(crate::daemon_client::clear_security_history_async()).await {
+                    Ok(()) => show_history(Ok(Vec::new())),
+                    Err(e) => {
+                        crate::undervolt_trial::toast(btn.root().as_ref(), &e);
+                        btn.set_sensitive(true);
+                    }
+                }
+            });
+        });
+    }
 
     let rows: Rc<RefCell<Vec<gtk::Widget>>> = Rc::new(RefCell::new(Vec::new()));
 
@@ -354,13 +490,14 @@ pub fn build_page() -> gtk::Box {
 
     {
         let show = show.clone();
+        let fw_content = fw_content.clone();
         fw_btn.connect_clicked(move |btn| {
             btn.set_sensitive(false);
-            btn.set_label(i18n::t("sec_checking"));
-            let (show, btn) = (show.clone(), btn.clone());
+            fw_content.set_label(i18n::t("sec_checking"));
+            let (show, btn, fw_content) = (show.clone(), btn.clone(), fw_content.clone());
             glib::spawn_future_local(async move {
                 show(on_runtime(crate::daemon_client::check_security_online_async()).await);
-                btn.set_label(i18n::t("sec_check_firmware"));
+                fw_content.set_label(i18n::t("sec_check_firmware"));
                 btn.set_sensitive(true);
             });
         });

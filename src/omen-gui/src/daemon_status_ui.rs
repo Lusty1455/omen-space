@@ -6,7 +6,7 @@ use libadwaita as adw;
 use std::cell::RefCell;
 use std::rc::Rc;
 
-pub fn bind(window: &adw::ApplicationWindow) {
+pub fn bind(window: &gtk::ApplicationWindow) {
     let window = window.downgrade();
     let pending: Rc<RefCell<Option<adw::MessageDialog>>> = Rc::new(RefCell::new(None));
     daemon_client::subscribe_daemon_status(move |status| {

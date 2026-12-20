@@ -103,6 +103,15 @@ fn format_pending_mux_label(mode: &str) -> &'static str {
     }
 }
 
+fn row_icon(icon_name: &str) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes(["os-settings-row-icon"])
+        .valign(gtk::Align::Center)
+        .build()
+}
+
 pub fn build_page() -> gtk::Box {
     let page = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -174,13 +183,14 @@ pub fn build_page() -> gtk::Box {
     let no_mux_card = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
-        .css_classes(["os-card"])
+        .css_classes(["os-panel"])
         .visible(false)
         .build();
     no_mux_card.append(
         &gtk::Image::builder()
-            .icon_name("dialog-information-symbolic")
+            .icon_name("os-info-symbolic")
             .pixel_size(20)
+            .css_classes(["accent"])
             .valign(gtk::Align::Center)
             .build(),
     );
@@ -218,18 +228,21 @@ pub fn build_page() -> gtk::Box {
         &crate::asset_resolver::get_asset_path("balanced.svg"),
         i18n::t("hybrid_title"),
         i18n::t("hybrid_mode"),
+        "os-mode-balanced",
     );
 
     let (btn_discrete, wrap_discrete) = build_compact_mux_card(
         &crate::asset_resolver::get_asset_path("performance.svg"),
         i18n::t("discrete_title"),
         i18n::t("discrete_mode"),
+        "os-mode-performance",
     );
 
     let (btn_advanced, wrap_advanced) = build_compact_mux_card(
         &crate::asset_resolver::get_asset_path("omen-gpu-symbolic.svg"),
         i18n::t("advanced_title"),
         i18n::t("advanced_mode"),
+        "os-mode-balanced",
     );
     wrap_advanced.set_visible(initial_supports_advanced);
 
@@ -237,6 +250,7 @@ pub fn build_page() -> gtk::Box {
         &crate::asset_resolver::get_asset_path("eco.svg"),
         i18n::t("integrated_title"),
         i18n::t("integrated_mode"),
+        "os-mode-eco",
     );
     wrap_integrated.set_visible(initial_supports_integrated);
 
@@ -260,13 +274,14 @@ pub fn build_page() -> gtk::Box {
     let warn_card = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
-        .css_classes(["os-card"])
+        .css_classes(["os-panel"])
         .visible(false)
         .build();
     warn_card.append(
         &gtk::Image::builder()
-            .icon_name("dialog-warning-symbolic")
+            .icon_name("os-warning-symbolic")
             .pixel_size(20)
+            .css_classes(["warning"])
             .valign(gtk::Align::Center)
             .build(),
     );
@@ -291,8 +306,12 @@ pub fn build_page() -> gtk::Box {
     );
     warn_card.append(&warn_txt);
 
-    let reboot_btn = gtk::Button::builder()
+    let reboot_content = adw::ButtonContent::builder()
+        .icon_name("os-reboot-symbolic")
         .label(i18n::t("restart_now"))
+        .build();
+    let reboot_btn = gtk::Button::builder()
+        .child(&reboot_content)
         .css_classes(["suggested-action"])
         .valign(gtk::Align::Center)
         .build();
@@ -322,6 +341,7 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("active_gpu"))
         .subtitle(&drv_version)
         .build();
+    gpu_row.add_prefix(&row_icon("os-gpu-symbolic"));
     let gpu_val = gtk::Label::builder()
         .label(&specs.gpu_spec)
         .css_classes(["os-section-desc"])
@@ -335,6 +355,7 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("mux_displays_row"))
         .subtitle(&disp_badge_init)
         .build();
+    displays_row.add_prefix(&row_icon("os-display-symbolic"));
     let disp_routing_badge = gtk::Label::builder()
         .label(&disp_badge_init)
         .css_classes(if is_discrete_active {
@@ -353,6 +374,7 @@ pub fn build_page() -> gtk::Box {
         .subtitle(i18n::t("mux_dgpu_power_sub"))
         .visible(false)
         .build();
+    dgpu_power_row.add_prefix(&row_icon("os-zap-symbolic"));
     let dgpu_power_val = gtk::Label::builder().valign(gtk::Align::Center).build();
     dgpu_power_row.add_suffix(&dgpu_power_val);
     hw_group.add(&dgpu_power_row);
@@ -367,20 +389,25 @@ pub fn build_page() -> gtk::Box {
         .subtitle_lines(1)
         .visible(false)
         .build();
-    let copy_prime_btn = gtk::Button::builder()
+    prime_row.add_prefix(&row_icon("os-terminal-symbolic"));
+    let copy_prime_content = adw::ButtonContent::builder()
+        .icon_name("os-copy-symbolic")
         .label(i18n::t("mux_copy_btn"))
+        .build();
+    let copy_prime_btn = gtk::Button::builder()
+        .child(&copy_prime_content)
         .valign(gtk::Align::Center)
         .build();
     {
         let cmd_ref = prime_cmd.clone();
-        let btn_ref = copy_prime_btn.clone();
+        let content_ref = copy_prime_content.clone();
         copy_prime_btn.connect_clicked(move |_| {
             if let Some(display) = gtk::gdk::Display::default() {
                 display.clipboard().set_text(cmd_ref.borrow().as_str());
-                btn_ref.set_label(i18n::t("mux_copied"));
-                let btn_reset = btn_ref.clone();
+                content_ref.set_label(i18n::t("mux_copied"));
+                let content_reset = content_ref.clone();
                 glib::timeout_add_local_once(std::time::Duration::from_secs(2), move || {
-                    btn_reset.set_label(i18n::t("mux_copy_btn"));
+                    content_reset.set_label(i18n::t("mux_copy_btn"));
                 });
             }
         });
@@ -631,52 +658,77 @@ pub fn build_page() -> gtk::Box {
     page
 }
 
-/// Compact mode card matching `performance_control.rs` proportions.
+/// Centered animated mode card matching `performance_control.rs`.
 fn build_compact_mux_card(
     icon_path: &str,
     title: &str,
     subtitle: &str,
+    mode_class: &str,
 ) -> (gtk::ToggleButton, gtk::Box) {
     let btn = gtk::ToggleButton::builder()
-        .css_classes(["chip-card"])
-        .build();
-
-    let row = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(12)
-        .halign(gtk::Align::Fill)
-        .valign(gtk::Align::Center)
-        .build();
-
-    row.append(&gtk::Image::builder().file(icon_path).pixel_size(26).build());
-
-    let text_col = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(2)
+        .css_classes(["os-mode-card", mode_class])
         .hexpand(true)
-        .valign(gtk::Align::Center)
+        .valign(gtk::Align::Start)
         .build();
-    text_col.append(
+    if !subtitle.is_empty() {
+        btn.set_tooltip_text(Some(subtitle));
+    }
+
+    let overlay = gtk::Overlay::new();
+    let center_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
+        .build();
+    let icon = gtk::Image::builder()
+        .file(icon_path)
+        .pixel_size(36)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .css_classes(["os-mode-icon"])
+        .build();
+    center_box.append(&icon);
+    center_box.append(
         &gtk::Label::builder()
             .label(title)
-            .css_classes(["chip-title"])
-            .halign(gtk::Align::Start)
+            .css_classes(["os-mode-title"])
+            .halign(gtk::Align::Center)
             .build(),
     );
-    text_col.append(
-        &gtk::Label::builder()
-            .label(subtitle)
-            .css_classes(["chip-sub"])
-            .halign(gtk::Align::Start)
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .build(),
-    );
-    row.append(&text_col);
+    overlay.set_child(Some(&center_box));
 
-    btn.set_child(Some(&row));
+    let indicator = gtk::Box::builder()
+        .css_classes(["os-mode-dot"])
+        .valign(gtk::Align::Start)
+        .halign(gtk::Align::End)
+        .build();
+    overlay.add_overlay(&indicator);
+
+    btn.set_child(Some(&overlay));
+
+    let icon_w = icon.downgrade();
+    btn.connect_toggled(move |b| {
+        if !b.is_active() || !b.is_mapped() {
+            return;
+        }
+        if let Some(img) = icon_w.upgrade() {
+            img.remove_css_class("os-mode-animating");
+            img.add_css_class("os-mode-animating");
+            let img_w = img.downgrade();
+            glib::timeout_add_local_once(std::time::Duration::from_millis(620), move || {
+                if let Some(i) = img_w.upgrade() {
+                    i.remove_css_class("os-mode-animating");
+                }
+            });
+        }
+    });
 
     let wrap = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
+        .hexpand(true)
+        .valign(gtk::Align::Start)
         .build();
     wrap.append(&btn);
     (btn, wrap)

@@ -6,11 +6,7 @@ use gtk::prelude::*;
 use libadwaita as adw;
 use std::cell::RefCell;
 use std::rc::Rc;
-pub fn build_page() -> (
-    adw::PreferencesPage,
-    Option<adw::PreferencesGroup>,
-    Option<adw::PreferencesGroup>,
-) {
+pub fn build_page() -> adw::PreferencesPage {
     let page = adw::PreferencesPage::builder().build();
     let specs = crate::daemon_client::get_hardware_specs_sync();
 
@@ -100,9 +96,6 @@ pub fn build_page() -> (
     } else {
         apply_anim("static", 50.0);
     }
-
-    let mut lb_group_ret = None;
-    let mut lb_preview_group_ret = None;
 
     let is_omen_brand = true; // Make UI visible for all, gray out if unsupported
     if is_omen_brand {
@@ -260,35 +253,15 @@ pub fn build_page() -> (
                 }
             });
         }
-        let mut show_lightbar = true;
-        if let Ok(home) = std::env::var("HOME") {
-            let path = format!("{}/.config/omenspace/settings.json", home);
-            if let Ok(json_str) = std::fs::read_to_string(&path) {
-                if let Ok(json) = serde_json::from_str::<serde_json::Value>(&json_str) {
-                    if let Some(lb) = json.get("lightbar_enabled").and_then(|v| v.as_bool()) {
-                        show_lightbar = lb;
-                    }
-                }
-            }
-        }
-
-        // Force show if hardware is not supported so the user can explicitly see the "Unsupported" message.
-        if !has_lightbar_hardware {
-            show_lightbar = true;
-        }
-
-        lb_group.set_visible(show_lightbar);
-        lb_preview_group.set_visible(show_lightbar);
+        lb_group.set_visible(true);
+        lb_preview_group.set_visible(true);
 
         if !has_lightbar_hardware {
             lb_group.set_sensitive(false);
             lb_preview_group.set_sensitive(false);
             lb_group.set_description(Some(crate::i18n::t("lightbar_unsupported")));
         }
-
-        lb_group_ret = Some(lb_group);
-        lb_preview_group_ret = Some(lb_preview_group);
     }
 
-    (page, lb_group_ret, lb_preview_group_ret)
+    page
 }

@@ -235,7 +235,7 @@ async fn fetch_github_update_check() -> RemoteUpdateCheck {
             _ => (installed_sha.clone(), String::new()),
         };
     let remote_short: String = remote_sha.chars().take(7).collect();
-    let head_msg = head_msg_raw.lines().next().unwrap_or("").to_string();
+    let head_msg = head_msg_raw.lines().next().unwrap_or("").replace('\0', "");
 
     let mut remote_ver = installed_ver.clone();
     let mut release_notes = String::new();
@@ -251,7 +251,7 @@ async fn fetch_github_update_check() -> RemoteUpdateCheck {
                 }
             }
             if let Some(body) = v["body"].as_str() {
-                release_notes = body.trim().to_string();
+                release_notes = body.replace('\0', "").trim().to_string();
             }
         }
     }
@@ -371,7 +371,8 @@ async fn fetch_github_update_check() -> RemoteUpdateCheck {
         release_notes
     } else {
         i18n::t("no_release_notes").to_string()
-    };
+    }
+    .replace('\0', "");
 
     RemoteUpdateCheck {
         installed_ver,
@@ -694,7 +695,7 @@ pub(super) fn execute_update(
             if new_short != "unknown" {
                 ui.commit_badge.set_label(&format!("#{}", new_short));
             }
-            ui.status_icon.set_icon_name(Some("object-select-symbolic"));
+            ui.status_icon.set_icon_name(Some("os-check-symbolic"));
             ui.status_row.set_title(i18n::t("updater_up_to_date_title"));
             ui.status_row.set_subtitle(&format!(
                 "{} (v{} • #{})",

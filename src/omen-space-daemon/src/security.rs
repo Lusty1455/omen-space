@@ -711,6 +711,25 @@ impl SecurityService {
             .unwrap_or_else(|_| "[]".to_string())
     }
 
+    /// Clear all recorded change history entries.
+    async fn clear_history(
+        &self,
+        #[zbus(header)] hdr: zbus::message::Header<'_>,
+        #[zbus(connection)] conn: &zbus::Connection,
+    ) -> zbus::fdo::Result<bool> {
+        crate::authz::require(
+            conn,
+            &hdr,
+            crate::authz::Level::Everyday,
+            "clear change history",
+            "ClearHistory",
+            "",
+        )
+        .await?;
+        crate::history::clear().map_err(zbus::fdo::Error::Failed)?;
+        Ok(true)
+    }
+
     /// Camera privacy status (step 5) as JSON `PrivacyStatus`.
     async fn get_privacy(&self) -> String {
         let cfg = self.privacy.lock().await.clone();

@@ -134,10 +134,14 @@ pub fn init() {
         }
     }
 
-    let active = match selected {
-        Language::Auto => detect_system_language(),
-        other => other,
-    };
+    let active = std::env::var("OMEN_LANG")
+        .ok()
+        .and_then(|v| parse_lang_code(&v))
+        .map(Language::from)
+        .unwrap_or(match selected {
+            Language::Auto => detect_system_language(),
+            other => other,
+        });
 
     if let Ok(mut state) = I18N_STATE.write() {
         state.selected_language = selected;

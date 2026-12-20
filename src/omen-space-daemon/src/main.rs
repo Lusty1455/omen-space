@@ -189,6 +189,13 @@ async fn main() -> Result<(), Box<dyn Error>> {
         let _ = std::process::Command::new("modprobe")
             .arg("hp_wmi")
             .output();
+        // Wait briefly for sysfs nodes to appear after modprobe so services do not probe too early
+        for _ in 0..20 {
+            if std::path::Path::new("/sys/devices/platform/hp-wmi").exists() {
+                break;
+            }
+            tokio::time::sleep(tokio::time::Duration::from_millis(100)).await;
+        }
     }
 
     // Spawn background BIOS update checker (staggered at 10s)
@@ -229,48 +236,73 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let power_auto = power_automation::PowerAutomationService::new(power_service.clone());
     power_auto.start_monitor();
 
-    let _conn = match attach_services(
-        Builder::system()?,
-        &fan_service,
-        &sysmon_service,
-        &power_service,
-        &rgb_service,
-        &mux_service,
-        &platform_service,
-        &undervolt_service,
-        &ryzen_service,
-        &game_auto,
-        &settings_service,
-        &network_service,
-        &security_service,
-    )?
-    .build()
-    .await
-    {
-        Ok(c) => c,
-        Err(e) => {
-            info!(
-                "System bus registration failed ({}), falling back to session bus...",
-                e
-            );
-            authz::disable_for_session_bus();
-            attach_services(
-                Builder::session()?,
-                &fan_service,
-                &sysmon_service,
-                &power_service,
-                &rgb_service,
-                &mux_service,
-                &platform_service,
-                &undervolt_service,
-                &ryzen_service,
-                &game_auto,
-                &settings_service,
-                &network_service,
-                &security_service,
-            )?
-            .build()
-            .await?
+    let mut last_sys_err = None;
+    let mut sys_conn = None;
+    for attempt in 1..=10 {
+        let builder = attach_services(
+            Builder::system()?,
+            &fan_service,
+            &sysmon_service,
+            &power_service,
+            &rgb_service,
+            &mux_service,
+            &platform_service,
+            &undervolt_service,
+            &ryzen_service,
+            &game_auto,
+            &settings_service,
+            &network_service,
+            &security_service,
+        )?;
+        match builder.build().await {
+            Ok(c) => {
+                sys_conn = Some(c);
+                break;
+            }
+            Err(e) => {
+                if attempt < 10 {
+                    warn!(
+                        "System bus registration attempt {attempt}/10 failed ({e}); retrying in 500ms..."
+                    );
+                    tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
+                }
+                last_sys_err = Some(e);
+            }
+        }
+    }
+
+    let _conn = match sys_conn {
+        Some(c) => c,
+        None => {
+            let e = last_sys_err.expect("retry loop ran at least once");
+            let under_systemd = std::env::var_os("INVOCATION_ID").is_some();
+            let has_session_bus = std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_some();
+            if !under_systemd && has_session_bus {
+                info!(
+                    "System bus registration failed ({}), falling back to session bus...",
+                    e
+                );
+                authz::disable_for_session_bus();
+                attach_services(
+                    Builder::session()?,
+                    &fan_service,
+                    &sysmon_service,
+                    &power_service,
+                    &rgb_service,
+                    &mux_service,
+                    &platform_service,
+                    &undervolt_service,
+                    &ryzen_service,
+                    &game_auto,
+                    &settings_service,
+                    &network_service,
+                    &security_service,
+                )?
+                .build()
+                .await?
+            } else {
+                return Err(e.into());
+            }
         }
     };
 

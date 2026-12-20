@@ -3,6 +3,10 @@ use std::env;
 use std::fs;
 
 fn get_lang() -> Lang {
+    if let Some(parsed) = env::var("OMEN_LANG").ok().and_then(|v| parse_lang_code(&v)) {
+        return parsed;
+    }
+
     if let Ok(home) = env::var("HOME") {
         let path = format!("{}/.config/omenspace/gui_config.json", home);
         if let Ok(json_str) = fs::read_to_string(&path) {

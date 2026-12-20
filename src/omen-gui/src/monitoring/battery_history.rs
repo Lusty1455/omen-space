@@ -43,14 +43,14 @@ fn load_and_record(dir: &Path, name: &str, today: u64, health: f64) -> Samples {
     samples
 }
 
-pub(super) struct Chart {
-    pub(super) widget: gtk::Box,
+pub(crate) struct Chart {
+    pub(crate) widget: gtk::Box,
     area: gtk::DrawingArea,
     last: Option<(String, u64)>,
 }
 
 impl Chart {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         let widget = gtk::Box::new(gtk::Orientation::Vertical, 6);
         let title = gtk::Label::new(Some(i18n::t("battery_health_history")));
         title.set_xalign(0.0);
@@ -69,7 +69,7 @@ impl Chart {
         }
     }
 
-    pub(super) fn update(&mut self, battery: Option<&BatteryTelemetry>) {
+    pub(crate) fn update(&mut self, battery: Option<&BatteryTelemetry>) {
         let Some((bat, health)) =
             battery.and_then(|bat| bat.health_pct.filter(|h| valid(*h)).map(|h| (bat, h)))
         else {

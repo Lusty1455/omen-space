@@ -85,7 +85,16 @@ fn save_battery_settings(enabled: bool, stop: f64, start: f64, off_hold: bool) {
     }
 }
 
-pub fn build_page() -> gtk::Box {
+fn bat_row_icon(icon_name: &str) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes(["os-settings-row-icon"])
+        .valign(gtk::Align::Center)
+        .build()
+}
+
+pub fn build_battery_page() -> gtk::Box {
     let mut init_battery_care = false;
     let mut init_battery_stop = 80.0_f64;
     let mut init_battery_start = 75.0_f64;
@@ -140,6 +149,207 @@ pub fn build_page() -> gtk::Box {
     );
     page.append(&hdr);
 
+    // ── Live Battery Status & 30-Day Health Card ──────────────
+    let bat_panel = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .css_classes(["os-panel"])
+        .visible(!specs.battery_spec.is_empty())
+        .build();
+
+    let bat_head = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    bat_head.append(
+        &gtk::Image::builder()
+            .icon_name("os-battery-symbolic")
+            .pixel_size(20)
+            .css_classes(["accent"])
+            .valign(gtk::Align::Center)
+            .build(),
+    );
+    bat_head.append(
+        &gtk::Label::builder()
+            .label(i18n::t("mon_label_battery"))
+            .css_classes(["os-panel-title"])
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Center)
+            .hexpand(true)
+            .build(),
+    );
+    let bat_status_pill = gtk::Label::builder()
+        .label("──")
+        .css_classes(["badge-neutral"])
+        .valign(gtk::Align::Center)
+        .build();
+    bat_head.append(&bat_status_pill);
+    let bat_wh_lbl = gtk::Label::builder()
+        .label("")
+        .css_classes(["os-panel-sub"])
+        .valign(gtk::Align::Center)
+        .build();
+    bat_head.append(&bat_wh_lbl);
+    let bat_charge_lbl = gtk::Label::builder()
+        .label("──%")
+        .css_classes(["os-dock-temp"])
+        .valign(gtk::Align::Center)
+        .margin_start(6)
+        .build();
+    bat_head.append(&bat_charge_lbl);
+    bat_panel.append(&bat_head);
+
+    let bat_bar = gtk::ProgressBar::builder()
+        .fraction(0.0)
+        .css_classes(["os-prog-bat", "os-storage-bar"])
+        .build();
+    bat_panel.append(&bat_bar);
+
+    let make_bat_stat = |label: &str| -> (gtk::Box, gtk::Label) {
+        let col = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .spacing(2)
+            .build();
+        col.append(
+            &gtk::Label::builder()
+                .label(label)
+                .css_classes(["os-dock-key"])
+                .halign(gtk::Align::Start)
+                .build(),
+        );
+        let val = gtk::Label::builder()
+            .label("──")
+            .css_classes(["os-dock-val-sm"])
+            .halign(gtk::Align::Start)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        col.append(&val);
+        (col, val)
+    };
+
+    let bat_stats_row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(12)
+        .homogeneous(true)
+        .margin_top(4)
+        .build();
+    let (s_health, bat_health_val) = make_bat_stat(i18n::t("battery_health"));
+    let (s_cycles, bat_cycles_val) = make_bat_stat(i18n::t("bat_cycles"));
+    let (s_power, bat_power_val) = make_bat_stat(i18n::t("bat_power"));
+    let (s_time, bat_time_val) = make_bat_stat(i18n::t("bat_time_row"));
+    bat_stats_row.append(&s_health);
+    bat_stats_row.append(&s_cycles);
+    bat_stats_row.append(&s_power);
+    bat_stats_row.append(&s_time);
+    bat_panel.append(&bat_stats_row);
+
+    let bat_src_row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .build();
+    bat_src_row.append(
+        &gtk::Label::builder()
+            .label(i18n::t("mon_power_source"))
+            .css_classes(["os-dock-key"])
+            .halign(gtk::Align::Start)
+            .hexpand(true)
+            .build(),
+    );
+    let bat_src_val = gtk::Label::builder()
+        .label("──")
+        .css_classes(["os-dock-val-sm"])
+        .halign(gtk::Align::End)
+        .build();
+    bat_src_row.append(&bat_src_val);
+    bat_panel.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
+    bat_panel.append(&bat_src_row);
+
+    let mut history = crate::monitoring::battery_history::Chart::new();
+    bat_panel.append(&history.widget);
+    page.append(&bat_panel);
+
+    crate::daemon_client::subscribe_telemetry(move |stats| {
+        history.update(stats.battery.as_ref());
+        if let Some(ref bat) = stats.battery {
+            bat_panel.set_visible(true);
+            bat_charge_lbl.set_label(&format!("{}%", bat.charge_pct));
+            bat_bar.set_fraction((bat.charge_pct as f64 / 100.0).clamp(0.0, 1.0));
+            if bat.charge_pct < 20 {
+                bat_bar.remove_css_class("os-prog-bat");
+                bat_bar.add_css_class("os-prog-bat-low");
+            } else {
+                bat_bar.remove_css_class("os-prog-bat-low");
+                bat_bar.add_css_class("os-prog-bat");
+            }
+
+            bat_status_pill.set_label(crate::monitoring::format_battery_status_short(bat.status));
+            let badge_cls = match bat.status {
+                omen_types::BatteryStatus::Charging | omen_types::BatteryStatus::Full => "badge-ok",
+                omen_types::BatteryStatus::Discharging if bat.charge_pct < 20 => "badge-err",
+                omen_types::BatteryStatus::Discharging => "badge-warn",
+                _ => "badge-neutral",
+            };
+            bat_status_pill.set_css_classes(&[badge_cls]);
+
+            match (bat.energy_now_wh, bat.energy_full_wh) {
+                (Some(now), Some(full)) => {
+                    bat_wh_lbl.set_label(&format!("{:.1} / {:.1} Wh", now, full));
+                }
+                _ => bat_wh_lbl.set_label(""),
+            }
+
+            if let Some(h) = bat.health_pct {
+                let cap = match (bat.energy_full_wh, bat.energy_design_wh) {
+                    (Some(f), Some(d)) => format!(" ({:.1} / {:.1} Wh)", f, d),
+                    _ => String::new(),
+                };
+                bat_health_val.set_label(&format!("{:.1}%{}", h, cap));
+            } else {
+                bat_health_val.set_label("──");
+            }
+
+            if let Some(cycles) = bat.cycle_count {
+                bat_cycles_val.set_label(&cycles.to_string());
+            } else {
+                bat_cycles_val.set_label("──");
+            }
+
+            let pwr_str = if bat.power_w > 0.0 {
+                format!("{:.1} W", bat.power_w)
+            } else {
+                "0.0 W".to_string()
+            };
+            let volt_str = bat
+                .voltage_v
+                .map(|v| format!(" · {:.2} V", v))
+                .unwrap_or_default();
+            bat_power_val.set_label(&format!("{}{}", pwr_str, volt_str));
+            bat_time_val.set_label(
+                crate::monitoring::format_battery_time(bat)
+                    .as_deref()
+                    .unwrap_or("──"),
+            );
+
+            let src_base = if bat.ac_online {
+                i18n::t("mon_ac_adapter")
+            } else {
+                i18n::t("mon_on_battery")
+            };
+            if let Some(lim) = bat.charge_limit_pct {
+                bat_src_val.set_label(&format!(
+                    "{} ({}: {}%)",
+                    src_base,
+                    i18n::t("mon_charge_limit"),
+                    lim
+                ));
+            } else {
+                bat_src_val.set_label(src_base);
+            }
+        } else {
+            bat_panel.set_visible(false);
+        }
+    });
+
     // ── Battery Charge Limiter (Top) ─────────────────────────
     let bat_status_badge = gtk::Label::builder()
         .label(if init_battery_care {
@@ -169,6 +379,7 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("battery_care"))
         .subtitle(&bat_sub)
         .build();
+    battery_row.add_prefix(&bat_row_icon("os-battery-symbolic"));
     battery_row.set_active(init_battery_care);
     bat_group.add(&battery_row);
 
@@ -176,10 +387,23 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("battery_limit_stop"))
         .subtitle(i18n::t("battery_limit_stop_sub"))
         .build();
+    stop_row.add_prefix(&bat_row_icon("os-shield-symbolic"));
     let stop_spin = gtk::SpinButton::with_range(50.0, 95.0, 5.0);
     stop_spin.set_value(init_battery_stop);
     stop_spin.set_valign(gtk::Align::Center);
-    stop_row.add_suffix(&stop_spin);
+    let stop_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk::Align::Center)
+        .build();
+    stop_box.append(&stop_spin);
+    stop_box.append(
+        &gtk::Label::builder()
+            .label("%")
+            .css_classes(["dim-label"])
+            .build(),
+    );
+    stop_row.add_suffix(&stop_box);
     stop_row.set_sensitive(init_battery_care);
     bat_group.add(&stop_row);
 
@@ -187,11 +411,24 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("battery_limit_start"))
         .subtitle(i18n::t("battery_limit_start_sub"))
         .build();
+    start_row.add_prefix(&bat_row_icon("os-zap-symbolic"));
     let init_max_start = (init_battery_stop - 1.0).max(20.0);
     let start_spin = gtk::SpinButton::with_range(20.0, init_max_start, 5.0);
     start_spin.set_value(init_battery_start.clamp(20.0, init_max_start));
     start_spin.set_valign(gtk::Align::Center);
-    start_row.add_suffix(&start_spin);
+    let start_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(6)
+        .valign(gtk::Align::Center)
+        .build();
+    start_box.append(&start_spin);
+    start_box.append(
+        &gtk::Label::builder()
+            .label("%")
+            .css_classes(["dim-label"])
+            .build(),
+    );
+    start_row.add_suffix(&start_box);
     start_row.set_sensitive(init_battery_care);
     bat_group.add(&start_row);
 
@@ -199,6 +436,7 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("battery_limit_off_hold"))
         .subtitle(i18n::t("battery_limit_off_hold_sub"))
         .build();
+    off_hold_row.add_prefix(&bat_row_icon("os-lock-symbolic"));
     off_hold_row.set_active(init_battery_off_hold);
     off_hold_row.set_sensitive(init_battery_care);
     bat_group.add(&off_hold_row);
@@ -211,6 +449,7 @@ pub fn build_page() -> gtk::Box {
         .title(i18n::t("battery_limit_bypass"))
         .subtitle(i18n::t("battery_limit_bypass_sub"))
         .build();
+    bypass_row.add_prefix(&bat_row_icon("os-play-symbolic"));
     bypass_row.set_active(false);
     bypass_row.set_sensitive(init_battery_care);
     bat_group.add(&bypass_row);
@@ -536,6 +775,16 @@ pub fn build_page() -> gtk::Box {
         });
     }
 
+    page
+}
+
+/// CPU undervolt offsets, TCC offset, and RAPL power limits (embedded under Performance).
+pub fn build_tuning_page() -> gtk::Box {
+    let page = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .build();
+
     // ── Protection / Warning Banner ───────────────────────────
     let warn_card = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -544,7 +793,7 @@ pub fn build_page() -> gtk::Box {
         .build();
 
     let warn_icon = gtk::Image::builder()
-        .icon_name("dialog-warning-symbolic")
+        .icon_name("os-warning-symbolic")
         .pixel_size(24)
         .valign(gtk::Align::Center)
         .build();

@@ -17,7 +17,7 @@ pub fn is_auth_error(e: &str) -> bool {
 }
 
 pub fn toast(root: Option<&gtk::Root>, msg: &str) {
-    if let Some(win) = root.and_then(|r| r.clone().downcast::<adw::ApplicationWindow>().ok()) {
+    if let Some(win) = root.and_then(|r| r.clone().downcast::<gtk::ApplicationWindow>().ok()) {
         crate::toast::show(&win, msg);
     }
 }

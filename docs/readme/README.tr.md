@@ -8,7 +8,7 @@
 
   <p>
     <a href="https://github.com/omenspace/omen-space/releases/latest">
-      <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.8.2-e11d48?style=flat-square" alt="Sürüm v2.8.2" />
+      <img src="https://img.shields.io/badge/S%C3%BCr%C3%BCm-v2.9.0-e11d48?style=flat-square" alt="Sürüm v2.9.0" />
     </a>
     <a href="../../LICENSE">
       <img src="https://img.shields.io/badge/Lisans-GPL--3.0-10b981?style=flat-square" alt="Lisans" />
@@ -93,27 +93,34 @@ sudo ./setup.sh uninstall   # Daemon, arayüz ve DKMS modüllerini temiz şekild
 
 <p align="center">
   <img src="../../images/monitor.png" width="49%" alt="Sistem İzleme" />
-  <img src="../../images/undervolt.png" width="49%" alt="Güç ve Pil" />
+  <img src="../../images/network.png" width="49%" alt="Ağ ve Hızlandırıcı" />
 </p>
 <p align="center">
-  <img src="../../images/mux.png" width="49%" alt="Grafik Seçici (MUX)" />
+  <img src="../../images/undervolt.png" width="49%" alt="Pil ve Şarj Sınırı" />
+  <img src="../../images/mux.png" width="49%" alt="MUX Switch" />
+</p>
+<p align="center">
   <img src="../../images/keyboard.png" width="49%" alt="RGB Stüdyosu" />
+  <img src="../../images/macro-keys.png" width="49%" alt="Makro Tuşları" />
 </p>
 <p align="center">
   <img src="../../images/appprofiles.png" width="49%" alt="Profil Yöneticisi" />
+  <img src="../../images/security.png" width="49%" alt="Güvenlik ve Gizlilik" />
+</p>
+<p align="center">
   <img src="../../images/settings.png" width="49%" alt="Ayarlar Merkezi" />
+  <img src="../../images/updater.png" width="49%" alt="Ayarlar — Güncellemeler" />
 </p>
 
 <details>
-<summary><b>Diğer Görünümler (Hızlı Kontrol HUD, Güncellemeler, Tanılama ve Etkileşimli CLI)</b></summary>
+<summary><b>Diğer Görünümler (Tanılama, Hızlı Kontrol HUD ve Etkileşimli CLI)</b></summary>
 <br />
 <p align="center">
-  <img src="../../images/updater.png" width="49%" alt="Ayarlar — Güncellemeler" />
   <img src="../../images/diagnostic.png" width="49%" alt="Ayarlar — Tanılama" />
+  <img src="../../images/cli.png" width="49%" alt="Etkileşimli CLI" />
 </p>
 <p align="center">
-  <img src="../../images/overlay.png" width="46%" alt="OMEN Hızlı Kontrol HUD" />
-  <img src="../../images/cli.png" width="49%" alt="Etkileşimli CLI" />
+  <img src="../../images/overlay.png" width="48%" alt="OMEN Hızlı Kontrol HUD" />
 </p>
 </details>
 
@@ -132,11 +139,11 @@ sudo ./setup.sh uninstall   # Daemon, arayüz ve DKMS modüllerini temiz şekild
 
 ---
 
-## v2.8.2 Yenilikleri
+## v2.9.0 Yenilikleri
 
-- **Güvenlik ve Gizlilik Paketi (`#489`, Adım 1–7):** Yeni **Güvenlik** sekmesi (`org.hp.omen.Security`, `omen-cli security`), Polkit `everyday`/`sensitive` yetkilendirmesi, 500 kayıtlık değişiklik geçmişi, 60 sn voltaj düşürme deneme koruması, USB kamera ve mikrofon gizlilik denetimleri, isteğe bağlı BadUSB / TCP dinleyici uyarıları ve root sahipliğindeki `/var/cache/omen-space/repo` güncelleme doğrulaması eklendi.
-- **İzleme, GPU ve Ağ Düzeltmeleri:** CPU (`#479`) ve GPU için **Frekans** telemetrisi eklendi; harici monitör bağlıyken uyanık kalan dGPU sensörleri doğru okunuyor; `8C58` GPU cTGP/PPAB artışı düzeltildi (`#486`); normal yeniden başlatmalarda undervolt sıfırlanması giderildi; WireGuard/Proton VPN yönlendirme tabloları için Dual Force uyumluluğu ve Network Booster `waiting_for_network` durumu iyileştirildi.
-- **Doğrulanmış Kartlar ve Organizasyon Taşınması:** Proje `omenspace` GitHub organizasyonuna taşındı; `8BC2` (`Victus 16-r0xxx`, `#481`) doğrulandı ve `878A` (`#474`) için WMI pil koruma desteği etkinleştirildi.
+- **Yenilenen Arayüz, Gömülü İkonlar ve OS Üst Çubuğu (`omen-gui`):** OS doğal pencere başlık çubuğuna (`gtk::ApplicationWindow`) geçildi; her dağıtımda aynı görünmesi için **63 Remix Icon (Apache-2.0)** SVG ikonu GResource ile gömüldü; kategorize edilmiş sol menü (`KONTROL` / `İZLEME` / `SİSTEM`) ve 56px daraltılmış ikon modu, ayrı **Ağ** ve **Pil** sayfaları, **MUX Switch** adı, hareketli kartlar, tema uyumlu **RGB Studio** ve yenilenen **Ayarlar**, **Güvenlik**, **Makro Tuşları** ve tek sayfa **Profil Yöneticisi** / **Ağ** düzeni eklendi.
+- **Güvenlik Geçmişi, Daemon Kararlılığı ve Paketleme (`#543`, `omen-space-daemon`, `setup.sh`, `flake.nix`, `PKGBUILD`):** `Security.ClearHistory` D-Bus ve arayüz desteği, 5 dilde otomatik çeviri ve ikon testleri, daemon başlangıç/yeniden başlatma dayanıklılığı ve tüm dağıtımlarda `libudev-dev` + `glib-compile-resources` bağımlılıkları sağlandı.
+- **Sürücü ve Çökme Düzeltmeleri (`driver/hp-wmi.c`, `omen-gui`):** Çift kanallı `pwm2` senkronizasyonlu 8 yeni `hp-wmi` kart desteği ve güvenli modül kapatma, güncelleyicideki `GStrInteriorNulError` çökmesi, Gizlilik kamera satırı boşluğu ve ağ sayfası zamanlayıcı sızıntısı düzeltildi.
 
 Tüm sürüm geçmişi için [CHANGELOG.md](../../CHANGELOG.md) dosyasına bakın.
 
@@ -180,5 +187,5 @@ Tüm sürüm geçmişi için [CHANGELOG.md](../../CHANGELOG.md) dosyasına bakı
 
 ### Lisans
 
-**GPL-3.0 Lisansı** ile lisanslanmıştır.  
+**GPL-3.0-only Lisansı** ile lisanslanmıştır. Gömülü **Remix Icon** arayüz ikonları **Apache-2.0** lisanslıdır.  
 *Sorumluluk Reddi: OMEN Space bağımsız bir açık kaynak projesidir; HP Inc. ile bağlantılı değildir ve HP Inc. tarafından desteklenmemektedir.*

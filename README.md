@@ -1,20 +1,20 @@
 <div align="center">
-  <img src="images/omenspace.png" alt="OMEN Space Logo" width="110" />
+  <img src="images/omenspace.png" alt="OMEN Space Logo" width="108" />
 
   # OMEN Space
 
   **Native Linux hardware control center for HP OMEN, Victus & Transcend laptops.**  
-  Built from the ground up in **Rust** with **GTK4 & Libadwaita** for near-zero overhead.
+  Written in **Rust** with **GTK4 & Libadwaita**, OS-native window decorations, and bundled **Remix Icons** for identical rendering on every distribution.
 
   <p>
     <a href="https://github.com/omenspace/omen-space/releases/latest">
-      <img src="https://img.shields.io/badge/Release-v2.8.2-e11d48?style=flat-square" alt="Release v2.8.2" />
+      <img src="https://img.shields.io/badge/Release-v2.9.0-e11d48?style=flat-square" alt="Release v2.9.0" />
     </a>
     <a href="LICENSE">
-      <img src="https://img.shields.io/badge/License-GPL--3.0-10b981?style=flat-square" alt="License" />
+      <img src="https://img.shields.io/badge/License-GPL--3.0-10b981?style=flat-square" alt="License GPL-3.0" />
     </a>
     <img src="https://img.shields.io/badge/Written%20in-Rust-f97316?style=flat-square" alt="Rust" />
-    <img src="https://img.shields.io/badge/UI-GTK4%20%2B%20Libadwaita-3b82f6?style=flat-square" alt="GTK4" />
+    <img src="https://img.shields.io/badge/UI-GTK4%20%2B%20Libadwaita-3b82f6?style=flat-square" alt="GTK4 + Libadwaita" />
   </p>
 
   <p>
@@ -22,57 +22,52 @@
   </p>
 
   <br />
-  <img src="images/perf.png" width="92%" alt="OMEN Space — Performance & Pinned Telemetry Dock" />
+  <img src="images/perf.png" width="94%" alt="OMEN Space v2.9.0 — Performance & Equal-Width Telemetry Dock" />
 </div>
 
 ---
 
-## Overview
+## Features at a Glance
 
-**OMEN Space** replaces bloated background utilities with a ~3 MB native Rust daemon and a responsive GTK4 desktop interface. It talks directly to HP WMI/ACPI interfaces, Embedded Controller (EC) registers, Intel RAPL / MSR, AMD Ryzen SMU, and USB HID lighting controllers over a privileged D-Bus service.
+The sidebar is grouped into three collapsible sections (**CONTROL**, **MONITORING**, **SYSTEM**) with a compact **56 px icon-rail** mode and a pinned **Settings** hub.
 
-| Module | Capabilities |
+| Page | Capabilities |
 | :--- | :--- |
-| **Performance & Cooling** | `Eco`, `Balanced`, and `Performance` BIOS thermal profiles; compact **System PM** and **Battery Eco** header sync toggles (`TLP`/`auto-cpufreq` aware), software-smart `Auto` cooling, `Max` fan mode, independent CPU & GPU custom multi-point fan curves with one-click **New Preset** creation, **Delegate to EC**, fan dust-cleaning mode, and a boxless **pinned bottom telemetry dock** (`CPU`, `GPU`, `RAM`, `NVMe`, `Battery`). |
-| **System Monitor** | Segmented **Hardware \| Network** tabs with live power, modes, and **Network** throughput summary strip; 60-second **Power / Temp / Load** charts for CPU & GPU, drive/battery telemetry, firmware metadata (`OS`, `BIOS`, `EC`, `NVIDIA`), and opt-in **Network Booster** (`CAKE` lag reduction, game traffic priority, `Dual Force`, per-app bandwidth caps). |
-| **Power & Battery** | HP WMI `0x2B` / native battery charge limiter with hysteresis (`stop`/`start` thresholds, shutdown `hold` protection, one-shot 100% bypass), real-time Intel RAPL `PL1`/`PL2` power limits, `TCC Offset`, MSR undervolting (`UV_LOCK` detection), GPU Dynamic Boost (`cTGP`/`PPAB`), and AMD Ryzen SMU tuning. |
-| **Graphics Switcher (MUX & PRIME)** | Hardware-gated **Hybrid**, **Discrete (dGPU)**, **Advanced Optimus**, and **Integrated** switching backed by BIOS `/sys/devices/platform/hp-wmi/gpu_mux_supported_modes`, live display routing, passive `D3cold` state, and one-click Steam/app **PRIME Offload** launch copy. |
-| **RGB Studio** | 4-Zone OMEN, Single-Zone Victus, chassis Lightbar, Desktop RGB, and HID Per-Key RGB (Darfon `0d62:54bf` / `0d62:30bf` + Primax `0xFF13` McuSDK2) with daemon-hydrated preview, named per-key colour presets, physical lamp calibration, automatic OS keyboard layout detection (`EN`/`DE`/`TR-Q`/`IT`/`ES`), and low-latency animations. |
-| **Quick Control HUD (`Shift+F2`, configurable)** | Native Libadwaita floating overlay with keyboard shortcuts (`1–3`, `Q/W/E`), cross-device evdev hotkey support, and a live telemetry bar synchronized with the system tray and main GUI. |
-| **Unified Settings Hub** | Clean **General \| Updates \| Diagnostics** segmented hub with one-click GitHub **Full System Dump**, OTA + `fwupd` (LVFS) update checks, conflict detection, and per-app profiles. |
-| **Security & Privacy** | Read-only system security posture checks (Secure Boot, MOK module signing, TPM, kernel lockdown, CPU mitigations, BIOS/fwupd, LUKS, firewall), split Polkit (`everyday`/`sensitive`) authorization with searchable change history, 60 s undervolt trial safety rails, USB webcam & microphone privacy lock, opt-in USB BadUSB / new TCP listener alerts, and root-owned in-app updates. |
+| **Performance & Undervolt** | Segmented **General \| Undervolt & Power** tabs. Centered animated mode cards (`Eco`, `Balanced`, `Performance`) with hover descriptions, compact Fan Control (`Auto`, `Max`, `Custom`, presets, **Delegate to EC**), CPU/GPU curve editor, equal-width bottom telemetry dock (`CPU` / `GPU` / `RAM` / `NVMe` / `Battery`), plus CPU voltage offsets (60 s trial safety rails), RAPL `PL1`/`PL2`, and `TCC Offset`. |
+| **Battery** | Dedicated live battery card with charge/power/cycle/time metrics, 30-day health history graph, and HP WMI `0x2B` / native **Battery Charge Limiter** (`stop`/`start` thresholds, shutdown hold, one-shot 100% bypass). |
+| **RGB Studio** | Theme-aware (light/dark) interactive keyboard canvas with automatic OS layout detection (`EN` / `DE` / `TR-Q` / `IT` / `ES`), 4-Zone OMEN, Single-Zone Victus, chassis Lightbar, Desktop RGB, HID Per-Key RGB presets, lamp calibration, and animations. |
+| **Macro Keys** *(Experimental)* | P1–P6 layer editor with `curve-pill` layer tabs, active keycap badges, live shortcut/sequence recorder, and a streamlined hardware detection & report panel. |
+| **MUX Switch** | Hardware-gated **Hybrid**, **Discrete (dGPU)**, **Advanced Optimus**, and **Integrated** mode cards, connected display routing, passive `D3cold` power state, and one-click **PRIME Offload** launch copy. |
+| **System Monitor** | Live summary strip (`System Power`, `Power Profile`, `Fan Mode`, `Network`) with unified CPU & GPU panels, switchable 60-second **Power / Temp / Load** charts, Memory & Storage, Battery summary, and firmware metadata. |
+| **Network** | Dedicated single-scroll page with 3-minute throughput & latency telemetry (`WatchNetwork` active while visible), **Network Booster** (`CAKE` lag reduction, game prioritization, `Dual Force`), and per-app usage & bandwidth limits. |
+| **Profile Manager** | Single-scroll per-app automation with global enable switch, Feral **GameMode** trigger, custom Wayland/X11 focus rules (header **Add Profile** action), and window detection backend selector. |
+| **Security & Privacy** | Segmented **Protection \| Security status \| Change history** hub: camera USB de-authorization & microphone mute, opt-in BadUSB / TCP listener alerts, read-only posture checks (Secure Boot, MOK signing, TPM, lockdown, CPU mitigations, BIOS/fwupd, LUKS, firewall, Polkit, update source), and clearable history (`Security.ClearHistory`). |
+| **Settings Hub** | Segmented **General \| Updates \| Diagnostics** hub: inline theme pill (`Auto` / `Light` / `Dark`), interface scaling (`Ctrl+Shift+±` / `0`), runtime language switching (EN/TR/ES/ZH/IT), **System PM** / **Battery Eco** / **Autostart** controls, overlay hotkey keycap recorder, OTA + `fwupd` updates, and one-click GitHub diagnostic dumps. |
+| **Quick Control HUD** | Native floating overlay (`Shift+F2`, configurable) with keyboard shortcuts (`1–3`, `Q/W/E`), cross-device evdev hotkey capture, and live telemetry synced with the tray and main window. |
 
 ---
 
 ## Installation
 
-Run the one-line installer to automatically detect your distribution, install build dependencies, compile the workspace, and register the DKMS kernel drivers (`hp-wmi` & `hp-omen-extra`):
+### One-Line Installer (Recommended)
+Automatically detects your distribution (`apt`, `dnf`, `pacman`, `zypper`), installs all build dependencies (including `libudev-dev` and `glib-compile-resources`), compiles the workspace, and sets up the DKMS kernel driver (`hp-wmi` & `hp-omen-extra`):
 
 ```bash
+# Stable release
 curl -sSL https://raw.githubusercontent.com/omenspace/omen-space/main/install.sh | sudo bash -s -- --stable
-```
 
-To track the latest commits directly from `main`:
-
-```bash
+# Canary (latest commits on main)
 curl -sSL https://raw.githubusercontent.com/omenspace/omen-space/main/install.sh | sudo bash -s -- --canary
 ```
 
 <details>
-<summary><b>Manual Build, Arch Linux (PKGBUILD), NixOS & Uninstall</b></summary>
+<summary><b>AUR (Arch Linux), NixOS (Flakes), Manual Build, Update &amp; Uninstall</b></summary>
 
-#### Manual Install (Ubuntu/Debian, Fedora, Arch, openSUSE)
+#### Arch Linux (AUR / `makepkg`)
 ```bash
-git clone https://github.com/omenspace/omen-space.git
-cd omen-space
-sudo ./setup.sh install
-```
-
-#### Arch Linux (`makepkg`)
-```bash
-git clone https://github.com/omenspace/omen-space.git
-cd omen-space
-makepkg -si
+yay -S omen-space-git
+# or from source:
+git clone https://github.com/omenspace/omen-space.git && cd omen-space && makepkg -si
 ```
 
 #### NixOS (Flakes)
@@ -80,9 +75,16 @@ makepkg -si
 nix profile install github:omenspace/omen-space
 ```
 
+#### Manual Build (Ubuntu/Debian, Fedora, Arch, openSUSE)
+```bash
+git clone https://github.com/omenspace/omen-space.git
+cd omen-space
+sudo ./setup.sh install
+```
+
 #### Update or Uninstall
 ```bash
-sudo ./setup.sh update      # Pull latest changes, rebuild, and reinstall
+sudo ./setup.sh update      # Pull latest changes, rebuild, reinstall & restart daemon
 sudo ./setup.sh uninstall   # Remove daemon, UI, and DKMS modules cleanly
 ```
 </details>
@@ -93,27 +95,34 @@ sudo ./setup.sh uninstall   # Remove daemon, UI, and DKMS modules cleanly
 
 <p align="center">
   <img src="images/monitor.png" width="49%" alt="System Monitor" />
-  <img src="images/undervolt.png" width="49%" alt="Power & Battery" />
+  <img src="images/network.png" width="49%" alt="Network & Booster" />
 </p>
 <p align="center">
-  <img src="images/mux.png" width="49%" alt="Graphics Switcher (MUX)" />
+  <img src="images/undervolt.png" width="49%" alt="Battery & Charge Limiter" />
+  <img src="images/mux.png" width="49%" alt="MUX Switch" />
+</p>
+<p align="center">
   <img src="images/keyboard.png" width="49%" alt="RGB Studio" />
+  <img src="images/macro-keys.png" width="49%" alt="Macro Keys" />
 </p>
 <p align="center">
   <img src="images/appprofiles.png" width="49%" alt="Profile Manager" />
-  <img src="images/settings.png" width="49%" alt="Settings Hub" />
+  <img src="images/security.png" width="49%" alt="Security & Privacy" />
+</p>
+<p align="center">
+  <img src="images/settings.png" width="49%" alt="Settings — General" />
+  <img src="images/updater.png" width="49%" alt="Settings — Updates" />
 </p>
 
 <details>
-<summary><b>More Views (Quick Control HUD, Updates, Diagnostics & Interactive CLI)</b></summary>
+<summary><b>More Views (Diagnostics, Quick Control HUD &amp; Interactive CLI)</b></summary>
 <br />
 <p align="center">
-  <img src="images/updater.png" width="49%" alt="Settings — Updates" />
   <img src="images/diagnostic.png" width="49%" alt="Settings — Diagnostics" />
+  <img src="images/cli.png" width="49%" alt="Interactive CLI" />
 </p>
 <p align="center">
-  <img src="images/overlay.png" width="46%" alt="OMEN Quick Control HUD" />
-  <img src="images/cli.png" width="49%" alt="Interactive CLI" />
+  <img src="images/overlay.png" width="48%" alt="OMEN Quick Control HUD" />
 </p>
 </details>
 
@@ -123,29 +132,29 @@ sudo ./setup.sh uninstall   # Remove daemon, UI, and DKMS modules cleanly
 
 | Component | Role |
 | :--- | :--- |
-| **`omen-space-daemon`** | Root service (`systemd` & native `OpenRC`) managing WMI, ACPI, sysfs, EC, MSR/RAPL, and HID devices over D-Bus (`org.hp.omen.*`). |
-| **`omen-gui`** | Native GTK4 + Libadwaita desktop application with lazy page startup, scalable UI (`Ctrl+Shift+Plus` / `Minus`), and instant localization (**English**, **Türkçe**, **Español**, **简体中文**, **Italiano**). |
-| **`omen-overlay`** | Lightweight Quick Control HUD (default `Shift+F2`, configurable in Settings) synchronized in real time with the daemon and main GUI. |
-| **`omen-tray`** | StatusNotifierItem system tray applet for quick profile switching and background hotkey handling. |
-| **`omen-cli`** | Scriptable command-line interface and interactive TUI (`omen-cli system info`, `omen-cli overlay toggle`, `omen-cli system check-update`). |
-| **`hp-omen-extra`** | Custom DKMS kernel driver package (`hp-wmi` + `hp-omen-extra`) with Secure Boot MOK auto-signing (`.ko.xz`/`.ko.zst`) exposing fan PWM, thermal profiles, GPU TGP/PPAB, and RGB zones. |
+| **`omen-space-daemon`** | Root service (`systemd` & `OpenRC`) managing WMI, ACPI, sysfs, EC, MSR/RAPL, and HID devices over D-Bus (`org.hp.omen.*`). |
+| **`omen-gui`** | Native GTK4 + Libadwaita desktop app using OS-native window decorations, lazy page init, GResource-bundled Remix Icons, UI scaling (`80–200%`), and instant 5-language switching. |
+| **`omen-overlay`** | Lightweight Quick Control HUD (default `Shift+F2`) synchronized in real time with the daemon and main GUI. |
+| **`omen-tray`** | StatusNotifierItem tray applet for quick profile switching and global hotkey listening. |
+| **`omen-cli`** | Scriptable CLI and interactive TUI (`omen-cli system info`, `omen-cli security status`, `omen-cli overlay toggle`, `omen-cli game-run`). |
+| **`hp-omen-extra`** | Custom DKMS kernel drivers (`hp-wmi` + `hp-omen-extra`) with Secure Boot MOK auto-signing exposing fan PWM, thermal profiles, dual-channel `pwm2`, GPU TGP/PPAB, and RGB zones. |
 
 ---
 
-## What's New in v2.8.2
+## What's New in v2.9.0
 
-- **Security & Privacy Suite (`#489`, Steps 1–7):** Added the new **Security** sidebar tab (`org.hp.omen.Security`, `omen-cli security`), Polkit `everyday`/`sensitive` authorization, 500-entry change history, 60 s undervolt trial safety rails, USB camera + microphone privacy controls, opt-in BadUSB / TCP listener alerts, and root-owned `/var/cache/omen-space/repo` update verification.
-- **Monitoring, GPU & Network Fixes:** Added **Freq** telemetry for CPU (`#479`) and GPU, sampled dGPU sensors cleanly while an external monitor keeps it awake, fixed `8C58` GPU cTGP/PPAB boost (`#486`), prevented undervolt reset across normal reboots, improved Dual Force detection for WireGuard/Proton VPN routing tables, and added `waiting_for_network` handling in Network Booster.
-- **Verified Boards & Org Migration:** Moved upstream to the `omenspace` GitHub organization, added verified Victus 16-r0xxx `8BC2` (`#481`) and enabled WMI battery care verification on `878A` (`#474`).
+- **Redesigned UI & Native OS Titlebar (`omen-gui`):** Migrated to OS-native window decorations (`gtk::ApplicationWindow`), bundled **63 pure-fill Remix Icons (Apache-2.0)** via GResource for consistent cross-distro visuals, added categorized sidebar sections (`CONTROL` / `MONITORING` / `SYSTEM`) with a 56 px collapsed rail, split **Network** & **Battery** into dedicated pages, moved **Undervolt & Power** into Performance's pill tabs, renamed **MUX Switch**, made **RGB Studio** theme-aware, and polished **Settings**, **Security**, **Macro Keys**, and single-scroll **Profile Manager** / **Network** layouts.
+- **Security History, Stability & Packaging (`#543`, `omen-space-daemon`, `setup.sh`, `flake.nix`, `PKGBUILD`):** Added `Security.ClearHistory` D-Bus + GUI clear button, hardened daemon boot/restart ordering and D-Bus retries, ensured `libudev-dev` and `glib-compile-resources` build dependencies across Debian/Ubuntu, Arch, Fedora, openSUSE, and Nix, fixed the Nix `systemd` substitution, and added automated 5-locale i18n parity and icon-bundle tests.
+- **Driver & Crash Fixes (`driver/hp-wmi.c`, `omen-gui`):** Added 8 upstream `hp-wmi` boards with dual-channel `pwm2` sync and safer teardown, fixed the updater `GStrInteriorNulError` panic on release notes, fixed Privacy camera row spacing, and stopped a timer leak on Network UI rebuilds.
 
-For the full version history, see [CHANGELOG.md](CHANGELOG.md).
+For the full history, see [CHANGELOG.md](CHANGELOG.md).
 
 ---
 
 ## Documentation & Security
 
 - **[Changelog](CHANGELOG.md)** · **[Security Policy](SECURITY.md)**
-- **[Architecture Map](docs/architecture.md)** · **[Backend Daemon](docs/backend.md)** · **[Kernel Driver](docs/driver.md)** · **[GUI](docs/gui.md)** · **[Macro Keys (Experimental)](docs/macro-keys.md)** · **[CLI](docs/cli.md)** · **[Contributing](docs/CONTRIBUTING.md)**
+- **[Architecture Map](docs/architecture.md)** · **[Backend Daemon](docs/backend.md)** · **[Kernel Driver](docs/driver.md)** · **[GUI](docs/gui.md)** · **[Macro Keys](docs/macro-keys.md)** · **[CLI](docs/cli.md)** · **[Contributing](docs/CONTRIBUTING.md)**
 
 ---
 
@@ -179,5 +188,5 @@ For the full version history, see [CHANGELOG.md](CHANGELOG.md).
 
 ### License
 
-Licensed under the **GPL-3.0 License**.  
+Licensed under the **GPL-3.0-only License**. Bundled UI icons from **Remix Icon** are licensed under **Apache-2.0**.  
 *Disclaimer: OMEN Space is an independent open-source project and is not affiliated with or endorsed by HP Inc.*

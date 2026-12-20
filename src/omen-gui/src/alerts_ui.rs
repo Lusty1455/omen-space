@@ -33,12 +33,21 @@ fn alert_row(a: &AlertEntry) -> gtk::Widget {
     if a.warning {
         row.add_prefix(
             &gtk::Image::builder()
-                .icon_name("dialog-warning-symbolic")
+                .icon_name("os-warning-symbolic")
                 .css_classes(["warning"])
                 .build(),
         );
     }
     row.upcast()
+}
+
+fn row_icon(icon_name: &str) -> gtk::Image {
+    gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .css_classes(["os-settings-row-icon"])
+        .valign(gtk::Align::Center)
+        .build()
 }
 
 pub fn build_group() -> adw::PreferencesGroup {
@@ -50,17 +59,21 @@ pub fn build_group() -> adw::PreferencesGroup {
         .title(i18n::t("alerts_usb"))
         .subtitle(i18n::t("alerts_usb_sub"))
         .build();
+    usb.add_prefix(&row_icon("os-usb-symbolic"));
     let listening = adw::SwitchRow::builder()
         .title(i18n::t("alerts_listening"))
         .subtitle(i18n::t("alerts_listening_sub"))
         .build();
+    listening.add_prefix(&row_icon("os-transfer-symbolic"));
     let usbguard = adw::ActionRow::builder()
         .title("USBGuard")
         .visible(false)
         .build();
+    usbguard.add_prefix(&row_icon("os-shield-symbolic"));
     let recent = adw::ExpanderRow::builder()
         .title(i18n::t("alerts_recent"))
         .build();
+    recent.add_prefix(&row_icon("os-bell-symbolic"));
     group.add(&usb);
     group.add(&listening);
     group.add(&usbguard);

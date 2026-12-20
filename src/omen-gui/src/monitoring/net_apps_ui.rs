@@ -38,8 +38,10 @@ pub(super) fn build() -> gtk::Box {
         .build();
     head.append(
         &gtk::Image::builder()
-            .icon_name("network-transmit-receive-symbolic")
-            .pixel_size(17)
+            .icon_name("os-transfer-symbolic")
+            .pixel_size(18)
+            .css_classes(["os-settings-row-icon"])
+            .valign(gtk::Align::Center)
             .build(),
     );
     head.append(
@@ -268,7 +270,7 @@ fn app_row(a: &omen_types::AppUsage) -> gtk::Box {
             .build(),
     );
     let btn = gtk::Button::builder()
-        .icon_name("preferences-system-time-symbolic")
+        .icon_name("os-clock-symbolic")
         .tooltip_text(i18n::t("net_apps_limit_btn"))
         .css_classes(["flat"])
         .valign(gtk::Align::Center)

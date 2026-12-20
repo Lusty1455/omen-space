@@ -32,7 +32,7 @@ fn is_openrc_running() -> bool {
     std::path::Path::new("/run/openrc").exists()
 }
 
-fn show_toast(window: &adw::ApplicationWindow, msg: &str) {
+fn show_toast(window: &gtk::ApplicationWindow, msg: &str) {
     crate::toast::show(window, msg);
 }
 
@@ -180,7 +180,7 @@ pub(crate) fn build_macro_hardware_report(
 
 /// Opens the unified Full System Dump dialog and lets the user submit it to GitHub in one click.
 /// Used by both the Debug Center button and the Unverified Board banner (#364, #370, #371, #372).
-pub fn open_full_dump_dialog(parent: &adw::ApplicationWindow, issue_title: &str) {
+pub fn open_full_dump_dialog(parent: &gtk::ApplicationWindow, issue_title: &str) {
     let dialog = adw::MessageDialog::builder()
         .heading(i18n::t("debug_dump_generating_title"))
         .body(i18n::t("debug_dump_generating_body"))
@@ -268,8 +268,87 @@ pub fn open_full_dump_dialog(parent: &adw::ApplicationWindow, issue_title: &str)
     });
 }
 
-/// Builds Debug Center without duplicating the outer page title when embedded inside Settings.
-pub fn build_embedded(window: &adw::ApplicationWindow) -> gtk::Box {
+/// Live daemon status pill + restart button shown in Diagnostics (Debug Center).
+fn build_daemon_status_controls() -> gtk::Box {
+    let controls = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .valign(gtk::Align::Center)
+        .build();
+
+    let status_pill = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(7)
+        .css_classes(["daemon-pill"])
+        .valign(gtk::Align::Center)
+        .build();
+    let daemon_dot = gtk::Label::builder()
+        .label("●")
+        .css_classes(["daemon-dot-off"])
+        .build();
+    let daemon_text = gtk::Label::builder()
+        .label(i18n::t("debug_daemon_connecting"))
+        .css_classes(["daemon-pill-text"])
+        .build();
+    status_pill.append(&daemon_dot);
+    status_pill.append(&daemon_text);
+    controls.append(&status_pill);
+
+    // Restart daemon button (systemd + OpenRC compatible, #361)
+    let restart_tooltip = if is_systemd_running() {
+        format!(
+            "{} (pkexec systemctl restart omen-space-daemon)",
+            i18n::t("debug_restart_daemon")
+        )
+    } else if is_openrc_running() {
+        format!(
+            "{} (pkexec rc-service omen-space-daemon restart)",
+            i18n::t("debug_restart_daemon")
+        )
+    } else {
+        i18n::t("debug_restart_daemon").to_string()
+    };
+    let restart_btn = gtk::Button::builder()
+        .icon_name("os-reboot-symbolic")
+        .tooltip_text(&restart_tooltip)
+        .valign(gtk::Align::Center)
+        .build();
+    restart_btn.connect_clicked(|btn| {
+        let btn_clone = btn.clone();
+        glib::spawn_future_local(async move {
+            let res = if is_systemd_running() {
+                command_output("pkexec", &["systemctl", "restart", "omen-space-daemon"]).await
+            } else {
+                command_output("pkexec", &["rc-service", "omen-space-daemon", "restart"]).await
+            };
+            let msg = match res {
+                Ok(output) if output.status.success() => i18n::t("debug_restart_ok"),
+                _ => i18n::t("debug_restart_err"),
+            };
+            crate::undervolt_trial::toast(btn_clone.root().as_ref(), msg);
+        });
+    });
+    controls.append(&restart_btn);
+
+    let daemon_dot_c = daemon_dot.clone();
+    let daemon_text_c = daemon_text.clone();
+    daemon_client::subscribe_daemon_status(move |status| match status {
+        DaemonStatus::Online => {
+            daemon_dot_c.remove_css_class("daemon-dot-off");
+            daemon_dot_c.add_css_class("daemon-dot-on");
+            daemon_text_c.set_label(i18n::t("debug_daemon_online"));
+        }
+        DaemonStatus::Offline => {
+            daemon_dot_c.remove_css_class("daemon-dot-on");
+            daemon_dot_c.add_css_class("daemon-dot-off");
+            daemon_text_c.set_label(i18n::t("debug_daemon_offline"));
+        }
+    });
+
+    controls
+}
+
+pub fn build_embedded(window: &gtk::ApplicationWindow) -> gtk::Box {
     let root_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(16)
@@ -295,83 +374,9 @@ pub fn build_embedded(window: &adw::ApplicationWindow) -> gtk::Box {
         .wrap(true)
         .build();
     header_row.append(&desc_inline);
-
-    // Daemon status pill matching Performance page
-    let status_pill = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(7)
-        .css_classes(["daemon-pill"])
-        .valign(gtk::Align::Center)
-        .build();
-    let daemon_dot = gtk::Label::builder()
-        .label("●")
-        .css_classes(["daemon-dot-off"])
-        .build();
-    let daemon_text = gtk::Label::builder()
-        .label(i18n::t("debug_daemon_connecting"))
-        .css_classes(["daemon-pill-text"])
-        .build();
-    status_pill.append(&daemon_dot);
-    status_pill.append(&daemon_text);
-    header_row.append(&status_pill);
-
-    // Restart daemon button (systemd + OpenRC compatible, #361)
-    let restart_tooltip = if is_systemd_running() {
-        format!(
-            "{} (pkexec systemctl restart omen-space-daemon)",
-            i18n::t("debug_restart_daemon")
-        )
-    } else if is_openrc_running() {
-        format!(
-            "{} (pkexec rc-service omen-space-daemon restart)",
-            i18n::t("debug_restart_daemon")
-        )
-    } else {
-        i18n::t("debug_restart_daemon").to_string()
-    };
-    let restart_btn = gtk::Button::builder()
-        .icon_name("system-reboot-symbolic")
-        .tooltip_text(&restart_tooltip)
-        .valign(gtk::Align::Center)
-        .build();
-    let win_c_restart = window.clone();
-    restart_btn.connect_clicked(move |_| {
-        let win_clone = win_c_restart.clone();
-        glib::spawn_future_local(async move {
-            let res = if is_systemd_running() {
-                command_output("pkexec", &["systemctl", "restart", "omen-space-daemon"]).await
-            } else {
-                command_output("pkexec", &["rc-service", "omen-space-daemon", "restart"]).await
-            };
-            match res {
-                Ok(output) if output.status.success() => {
-                    show_toast(&win_clone, i18n::t("debug_restart_ok"));
-                }
-                _ => {
-                    show_toast(&win_clone, i18n::t("debug_restart_err"));
-                }
-            }
-        });
-    });
-    header_row.append(&restart_btn);
+    header_row.append(&build_daemon_status_controls());
     title_box.append(&header_row);
     root_box.append(&title_box);
-
-    // Listen to daemon status transitions to update badge
-    let daemon_dot_c = daemon_dot.clone();
-    let daemon_text_c = daemon_text.clone();
-    daemon_client::subscribe_daemon_status(move |status| match status {
-        DaemonStatus::Online => {
-            daemon_dot_c.remove_css_class("daemon-dot-off");
-            daemon_dot_c.add_css_class("daemon-dot-on");
-            daemon_text_c.set_label(i18n::t("debug_daemon_online"));
-        }
-        DaemonStatus::Offline => {
-            daemon_dot_c.remove_css_class("daemon-dot-on");
-            daemon_dot_c.add_css_class("daemon-dot-off");
-            daemon_text_c.set_label(i18n::t("debug_daemon_offline"));
-        }
-    });
 
     let specs = daemon_client::get_hardware_specs_sync();
     let board_id = std::fs::read_to_string("/sys/class/dmi/id/board_name")
@@ -559,7 +564,7 @@ pub fn build_embedded(window: &adw::ApplicationWindow) -> gtk::Box {
         conflict_row.add_suffix(&help_btn);
     } else {
         let conflict_icon = gtk::Image::builder()
-            .icon_name("emblem-ok-symbolic")
+            .icon_name("os-check-circle-symbolic")
             .css_classes(["success"])
             .valign(gtk::Align::Center)
             .margin_end(8)
@@ -693,11 +698,7 @@ pub fn build_embedded(window: &adw::ApplicationWindow) -> gtk::Box {
         .subtitle(i18n::t("fan_cleaning_sub"))
         .activatable(true)
         .build();
-    fan_clean_row.add_suffix(
-        &gtk::Image::builder()
-            .icon_name("weather-storm-symbolic")
-            .build(),
-    );
+    fan_clean_row.add_suffix(&gtk::Image::builder().icon_name("os-zap-symbolic").build());
 
     let win_clone_clean = window.clone();
     fan_clean_row.connect_activated(move |_| {

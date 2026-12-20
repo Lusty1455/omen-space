@@ -439,6 +439,8 @@ pub trait Security {
     async fn check_online(&self) -> zbus::Result<String>;
     /// JSON list of `HistoryEntry`, newest first (`limit` 0 = all).
     async fn get_history(&self, limit: u32) -> zbus::Result<String>;
+    /// Clear all recorded change history entries.
+    async fn clear_history(&self) -> zbus::Result<bool>;
     /// JSON `PrivacyStatus` (step 5).
     async fn get_privacy(&self) -> zbus::Result<String>;
     /// Turn the built-in camera on / off at the USB level; returns

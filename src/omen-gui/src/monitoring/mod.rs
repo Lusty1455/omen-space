@@ -1,4 +1,4 @@
-mod battery_history;
+pub(crate) mod battery_history;
 mod charts;
 mod drives_ui;
 mod net_apps_ui;
@@ -97,7 +97,7 @@ fn format_gpu_power(stats: &SystemStats) -> String {
     }
 }
 
-fn format_battery_status_short(status: omen_types::BatteryStatus) -> &'static str {
+pub(crate) fn format_battery_status_short(status: omen_types::BatteryStatus) -> &'static str {
     match status {
         omen_types::BatteryStatus::Charging => i18n::t("bat_charging"),
         omen_types::BatteryStatus::Discharging => i18n::t("bat_discharging"),
@@ -109,7 +109,7 @@ fn format_battery_status_short(status: omen_types::BatteryStatus) -> &'static st
 
 /// "2 h 15 min left", "45 min to full" or "1 h to 80%", or `None` when the
 /// daemon has no estimate (idle, full, held at the limit, older daemon).
-fn format_battery_time(bat: &omen_types::BatteryTelemetry) -> Option<String> {
+pub(crate) fn format_battery_time(bat: &omen_types::BatteryTelemetry) -> Option<String> {
     let fmt =
         |m: u32| omen_types::format_minutes(m, i18n::t("unit_hours"), i18n::t("unit_minutes"));
     if let Some(m) = bat.time_to_empty_min {
@@ -340,6 +340,7 @@ pub fn build_telemetry_dock() -> gtk::Box {
     let row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(0)
+        .homogeneous(true)
         .hexpand(true)
         .css_classes(["os-dock-inner"])
         .build();
@@ -407,19 +408,8 @@ pub fn build_telemetry_dock() -> gtk::Box {
     bat_row.set_visible(has_battery);
     dev_col.append(&bat_row);
 
-    let vsep1 = gtk::Separator::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .css_classes(["os-dock-vsep"])
-        .build();
-    let vsep2 = gtk::Separator::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .css_classes(["os-dock-vsep"])
-        .build();
-
     row.append(&cpu_col.container);
-    row.append(&vsep1);
     row.append(&gpu_col.container);
-    row.append(&vsep2);
     row.append(&dev_col);
 
     let clamp = adw::Clamp::builder()
@@ -826,8 +816,10 @@ fn build_network_panel() -> NetPanel {
         .build();
     hdr.append(
         &gtk::Image::builder()
-            .icon_name("network-wired-symbolic")
-            .pixel_size(17)
+            .icon_name("os-network-symbolic")
+            .pixel_size(18)
+            .css_classes(["os-settings-row-icon"])
+            .valign(gtk::Align::Center)
             .build(),
     );
     hdr.append(
@@ -1045,7 +1037,7 @@ pub fn build_monitor_page() -> gtk::Box {
     let specs = daemon_client::get_hardware_specs_sync();
     let (cpu_max_watt, gpu_max_watt) = estimate_max_watts(&specs);
 
-    // ── Header Row + Section Switcher (Hardware | Network) ────────────────────
+    // ── Header Row ────────────────────────────────────────────────────────────
     let header_row = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
@@ -1076,66 +1068,7 @@ pub fn build_monitor_page() -> gtk::Box {
             .build(),
     );
     header_row.append(&title_col);
-
-    let tab_pill = gtk::Box::builder()
-        .orientation(gtk::Orientation::Horizontal)
-        .spacing(2)
-        .css_classes(["curve-pill"])
-        .valign(gtk::Align::Center)
-        .build();
-    let btn_hw = gtk::ToggleButton::builder()
-        .label(i18n::t("mon_tab_hardware"))
-        .css_classes(["curve-pill-btn"])
-        .active(true)
-        .build();
-    let btn_net = gtk::ToggleButton::builder()
-        .label(i18n::t("mon_tab_network"))
-        .css_classes(["curve-pill-btn"])
-        .group(&btn_hw)
-        .build();
-    tab_pill.append(&btn_hw);
-    tab_pill.append(&btn_net);
-    header_row.append(&tab_pill);
     page.append(&header_row);
-
-    let mon_stack = gtk::Stack::builder()
-        .transition_type(gtk::StackTransitionType::Crossfade)
-        .hhomogeneous(false)
-        .vhomogeneous(false)
-        .build();
-    let hw_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(13)
-        .build();
-    let net_tab_box = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(13)
-        .build();
-    mon_stack.add_named(&hw_box, Some("hardware"));
-    mon_stack.add_named(&net_tab_box, Some("network"));
-    mon_stack.set_visible_child_name("hardware");
-    page.append(&mon_stack);
-
-    {
-        let st = mon_stack.downgrade();
-        btn_hw.connect_toggled(move |b| {
-            if b.is_active() {
-                if let Some(st) = st.upgrade() {
-                    st.set_visible_child_name("hardware");
-                }
-            }
-        });
-    }
-    {
-        let st = mon_stack.downgrade();
-        btn_net.connect_toggled(move |b| {
-            if b.is_active() {
-                if let Some(st) = st.upgrade() {
-                    st.set_visible_child_name("network");
-                }
-            }
-        });
-    }
 
     // ── Live System Summary Strip (Total Power · Profile · Fan · Chassis · Net)
     let summary_strip = gtk::Box::builder()
@@ -1264,9 +1197,9 @@ pub fn build_monitor_page() -> gtk::Box {
     );
     compute_hdr.append(&metric_pill);
 
-    hw_box.append(&summary_strip);
-    hw_box.append(&compute_hdr);
-    hw_box.append(&proc_row);
+    page.append(&summary_strip);
+    page.append(&compute_hdr);
+    page.append(&proc_row);
 
     // ── Lower Split: Memory & Storage (Left) + Battery & Power (Right) ────────
     let lower_row = gtk::Box::builder()
@@ -1288,7 +1221,7 @@ pub fn build_monitor_page() -> gtk::Box {
         .build();
     mem_hdr.append(
         &gtk::Image::builder()
-            .icon_name("drive-harddisk-symbolic")
+            .icon_name("os-storage-symbolic")
             .pixel_size(17)
             .build(),
     );
@@ -1342,7 +1275,7 @@ pub fn build_monitor_page() -> gtk::Box {
         .build();
     bat_hdr.append(
         &gtk::Image::builder()
-            .icon_name("battery-symbolic")
+            .icon_name("os-battery-symbolic")
             .pixel_size(17)
             .build(),
     );
@@ -1414,29 +1347,7 @@ pub fn build_monitor_page() -> gtk::Box {
     bat_panel.append(&history.widget);
 
     lower_row.append(&bat_panel);
-    hw_box.append(&lower_row);
-
-    // ── Network tab: live telemetry + booster controls + per-app limits ───────
-    let net = build_network_panel();
-    net_tab_box.append(&net.panel);
-    net_tab_box.append(&net_shaping_ui::build());
-    net_tab_box.append(&net_apps_ui::build());
-    {
-        // Pings only run while a client asks for them: renew every 10 s while
-        // the Network tab is on screen (the daemon stops 30 s after the last call).
-        let net_tab_w = net_tab_box.downgrade();
-        let tick = move || {
-            if net_tab_w.upgrade().is_some_and(|b| b.is_mapped()) {
-                crate::daemon_client::watch_network();
-            }
-        };
-        tick();
-        glib::timeout_add_seconds_local(10, move || {
-            tick();
-            glib::ControlFlow::Continue
-        });
-        net_tab_box.connect_map(|_| crate::daemon_client::watch_network());
-    }
+    page.append(&lower_row);
 
     // ── Quiet Hardware & Firmware Metadata Strip ──────────────────────────────
     let mut meta_items: Vec<(&str, String)> = Vec::new();
@@ -1481,7 +1392,7 @@ pub fn build_monitor_page() -> gtk::Box {
             );
             meta_strip.append(&item);
         }
-        hw_box.append(&meta_strip);
+        page.append(&meta_strip);
     }
 
     // ── Live History Buffers + Chart Callbacks ────────────────────────────────
@@ -1684,8 +1595,6 @@ pub fn build_monitor_page() -> gtk::Box {
         // Drives
         update_drive_rows(&drive_rows, legacy, &stats);
 
-        update_network_panel(&net, stats.network.as_ref());
-
         // Battery panel
         history.update(stats.battery.as_ref());
         if let Some(ref bat) = stats.battery {
@@ -1762,6 +1671,67 @@ pub fn build_monitor_page() -> gtk::Box {
         } else {
             bat_panel.set_visible(false);
         }
+    });
+
+    page
+}
+
+/// Dedicated top-level Network page: live telemetry + booster controls + per-app limits.
+pub fn build_network_page() -> gtk::Box {
+    let page = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(16)
+        .build();
+
+    let header = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(4)
+        .margin_bottom(4)
+        .build();
+    header.append(
+        &gtk::Label::builder()
+            .label(i18n::t("title_network"))
+            .css_classes(["page-title"])
+            .halign(gtk::Align::Start)
+            .build(),
+    );
+    header.append(
+        &gtk::Label::builder()
+            .label(i18n::t("network_desc"))
+            .css_classes(["os-section-desc"])
+            .halign(gtk::Align::Start)
+            .wrap(true)
+            .build(),
+    );
+    page.append(&header);
+
+    let net = build_network_panel();
+    page.append(&net.panel);
+    page.append(&net_shaping_ui::build());
+    page.append(&net_apps_ui::build());
+    {
+        // Pings only run while a client asks for them: renew every 10 s while
+        // the Network page is on screen (the daemon stops 30 s after the last call).
+        let page_w = page.downgrade();
+        let page_w_timer = page_w.clone();
+        let tick = move || {
+            if page_w.upgrade().is_some_and(|b| b.is_mapped()) {
+                crate::daemon_client::watch_network();
+            }
+        };
+        tick();
+        glib::timeout_add_seconds_local(10, move || {
+            if page_w_timer.upgrade().is_none() {
+                return glib::ControlFlow::Break;
+            }
+            tick();
+            glib::ControlFlow::Continue
+        });
+        page.connect_map(|_| crate::daemon_client::watch_network());
+    }
+
+    daemon_client::subscribe_telemetry(move |stats| {
+        update_network_panel(&net, stats.network.as_ref());
     });
 
     page

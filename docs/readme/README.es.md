@@ -8,7 +8,7 @@
 
   <p>
     <a href="https://github.com/omenspace/omen-space/releases/latest">
-      <img src="https://img.shields.io/badge/Versi%C3%B3n-v2.8.2-e11d48?style=flat-square" alt="Versión v2.8.2" />
+      <img src="https://img.shields.io/badge/Versi%C3%B3n-v2.9.0-e11d48?style=flat-square" alt="Versión v2.9.0" />
     </a>
     <a href="../../LICENSE">
       <img src="https://img.shields.io/badge/Licencia-GPL--3.0-10b981?style=flat-square" alt="Licencia" />
@@ -62,37 +62,44 @@ curl -sSL https://raw.githubusercontent.com/omenspace/omen-space/main/install.sh
 
 <p align="center">
   <img src="../../images/monitor.png" width="49%" alt="Monitor del Sistema" />
-  <img src="../../images/undervolt.png" width="49%" alt="Energía y Batería" />
+  <img src="../../images/network.png" width="49%" alt="Red y Booster" />
 </p>
 <p align="center">
-  <img src="../../images/mux.png" width="49%" alt="Selector de Gráficos (MUX)" />
+  <img src="../../images/undervolt.png" width="49%" alt="Batería y Límite de Carga" />
+  <img src="../../images/mux.png" width="49%" alt="MUX Switch" />
+</p>
+<p align="center">
   <img src="../../images/keyboard.png" width="49%" alt="RGB Studio" />
+  <img src="../../images/macro-keys.png" width="49%" alt="Teclas Macro" />
 </p>
 <p align="center">
   <img src="../../images/appprofiles.png" width="49%" alt="Gestor de Perfiles" />
+  <img src="../../images/security.png" width="49%" alt="Seguridad y Privacidad" />
+</p>
+<p align="center">
   <img src="../../images/settings.png" width="49%" alt="Ajustes" />
+  <img src="../../images/updater.png" width="49%" alt="Ajustes — Actualizaciones" />
 </p>
 
 <details>
-<summary><b>Más vistas (Control Rápido, Actualizaciones, Diagnóstico y CLI)</b></summary>
+<summary><b>Más vistas (Diagnóstico, Control Rápido y CLI)</b></summary>
 <br />
 <p align="center">
-  <img src="../../images/updater.png" width="49%" alt="Ajustes — Actualizaciones" />
   <img src="../../images/diagnostic.png" width="49%" alt="Ajustes — Diagnóstico" />
+  <img src="../../images/cli.png" width="49%" alt="CLI interactiva" />
 </p>
 <p align="center">
-  <img src="../../images/overlay.png" width="46%" alt="OMEN Quick Control" />
-  <img src="../../images/cli.png" width="49%" alt="CLI interactiva" />
+  <img src="../../images/overlay.png" width="48%" alt="OMEN Quick Control" />
 </p>
 </details>
 
 ---
 
-## Novedades en v2.8.2
+## Novedades en v2.9.0
 
-- **Suite de Seguridad y Privacidad (`#489`, Pasos 1–7):** Nueva pestaña lateral **Seguridad** (`org.hp.omen.Security`, `omen-cli security`), niveles Polkit (`everyday`/`sensitive`), historial de 500 cambios, prueba de seguridad de 60 s en undervolt, control de cámara USB y micrófono, alertas opcionales de BadUSB / TCP y verificación de actualizaciones en caché propiedad de `root`.
-- **Monitorización, GPU y Red:** Telemetría de **Frecuencia** en CPU (`#479`) y GPU, lectura de sensores dGPU con monitor externo conectado, corrección cTGP/PPAB en `8C58` (`#486`), persistencia del undervolt tras reinicios normales, compatibilidad de Dual Force con VPN (WireGuard/Proton) y estado `waiting_for_network` en Network Booster.
-- **Modelos verificados y organización:** Migración oficial a la organización `omenspace`, incorporación verificada de `8BC2` (Victus 16-r0xxx, `#481`) y activación verificada de cuidado de batería en `878A` (`#474`).
+- **Interfaz rediseñada, iconos integrados y barra nativa del SO (`omen-gui`):** Migración a decoración nativa del SO (`gtk::ApplicationWindow`), **63 iconos Remix Icon (Apache-2.0)** integrados vía GResource para un aspecto idéntico en todas las distros, barra lateral categorizada con modo compacto de 56px, páginas dedicadas de **Red** y **Batería**, **MUX Switch**, **RGB Studio** adaptable al tema y vistas renovadas de **Ajustes**, **Seguridad**, **Teclas Macro** y **Perfiles**.
+- **Historial de seguridad, estabilidad y empaquetado (`#543`, `omen-space-daemon`, `setup.sh`, `flake.nix`, `PKGBUILD`):** Nuevo método `Security.ClearHistory`, comprobaciones automáticas de traducciones e iconos, reintentos de inicio del daemon y dependencias `libudev-dev` + `glib-compile-resources` en todas las distros.
+- **Controlador y correcciones (`driver/hp-wmi.c`, `omen-gui`):** 8 nuevas placas `hp-wmi` con soporte dual `pwm2` y cierre seguro, corrección del cierre inesperado `GStrInteriorNulError`, espaciado de la cámara en Privacidad y fuga de temporizador en Red.
 
 Consulta el historial completo en [CHANGELOG.md](../../CHANGELOG.md).
 
@@ -135,5 +142,5 @@ Consulta el historial completo en [CHANGELOG.md](../../CHANGELOG.md).
 
 ### Licencia
 
-Distribuido bajo la licencia **GPL-3.0**.  
+Distribuido bajo la licencia **GPL-3.0-only**. Los iconos integrados **Remix Icon** usan la licencia **Apache-2.0**.  
 *OMEN Space es un proyecto independiente de código abierto y no está afiliado ni respaldado por HP Inc.*
