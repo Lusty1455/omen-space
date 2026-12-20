@@ -3728,8 +3728,8 @@
             "pl2_min_w": 45,
             "pl2_max_w": 190,
             "linux_assessment": null,
-            "notes": "Added for Issue #334 / #359 — OMEN by HP Laptop 17-ck1xxx / 17t-ck100 (i7-12700H + RTX 3070 Ti). Real fan max is 4600 RPM (overridden in hp-wmi.c) and minimum_manual_pwm=50 (~1200 RPM).",
-            "minimum_manual_pwm": 50
+            "notes": "Added for Issue #334 / #359 — OMEN by HP Laptop 17-ck1xxx / 17t-ck100 (i7-12700H + RTX 3070 Ti). Real fan max is 4600 RPM (overridden in hp-wmi.c) and minimum_manual_pwm=67 (~1200 RPM).",
+            "minimum_manual_pwm": 67
         },
         {
             "product_id": "88D1",
