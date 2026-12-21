@@ -178,6 +178,19 @@ async fn read_gpu_boost_state() -> (Option<bool>, Option<bool>) {
     )
 }
 
+/// How long cTGP stays off while it is re-armed; the reporter's working manual
+/// toggle in #486 waited 3 s.
+const GPU_CTGP_REARM_DELAY: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// (cTGP, Dynamic Boost) wanted for a power profile.
+fn gpu_power_targets(profile: &str) -> (bool, bool) {
+    match profile {
+        "performance" => (true, true),
+        "balanced" => (false, true),
+        _ => (false, false),
+    }
+}
+
 // ── ACPI health guard ──────────────────────────────────────────────────────────
 /// Returns `true` if ACPI platform_profile sysfs responds within the timeout.
 /// If ACPI is stuck (AE_AML_LOOP_TIMEOUT / AE_AML_BUFFER_LIMIT storm), the
@@ -426,6 +439,16 @@ impl PowerService {
     }
 
     pub async fn set_profile_result(&self, profile: &str, sync_to_ppd: bool) -> Result<(), String> {
+        self.set_profile_result_inner(profile, sync_to_ppd, true)
+            .await
+    }
+
+    async fn set_profile_result_inner(
+        &self,
+        profile: &str,
+        sync_to_ppd: bool,
+        spawn_post_sync: bool,
+    ) -> Result<(), String> {
         let _guard = self.apply_lock.lock().await;
         let normalized = Self::normalize_profile(profile);
 
@@ -437,15 +460,16 @@ impl PowerService {
                     cfg.power_profile = normalized.clone();
                     cfg.save_to(&self.config_path);
                 }
-                if self.sysfs_paths.acpi_platform_profile
-                    == Path::new("/sys/firmware/acpi/platform_profile")
+                if spawn_post_sync
+                    && self.sysfs_paths.acpi_platform_profile
+                        == Path::new("/sys/firmware/acpi/platform_profile")
                 {
                     let p = normalized.clone();
                     let sync_epp = !Self::has_custom_power_manager();
                     let svc_recover = self.clone();
                     tokio::spawn(async move {
                         tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
-                        Self::sync_gpu_power(&p).await;
+                        Self::sync_gpu_power(&p, false).await;
                         if sync_epp {
                             let p_epp = p;
                             let _ = tokio::task::spawn_blocking(move || Self::sync_cpu_epp(&p_epp))
@@ -1256,31 +1280,42 @@ impl PowerService {
     }
 
     /// Sync GPU TGP + PPAB — mirrors Python _sync_kernel_gpu_power().
-    async fn sync_gpu_power(profile: &str) {
+    /// `rearm_ctgp`: on AC attach, turn cTGP off and on again when it already reads
+    /// on, so the NVIDIA driver re-reads its limit (see `sync_gpu_power_in`).
+    async fn sync_gpu_power(profile: &str, rearm_ctgp: bool) {
         let base = if sysfs_exists("/sys/devices/platform/hp-wmi") {
             "/sys/devices/platform/hp-wmi"
         } else {
             "/sys/devices/platform/hp-omen"
         };
-        let tgp = format!("{}/gpu_tgp", base);
-        let ppab = format!("{}/gpu_ppab", base);
-        if !sysfs_exists(&tgp) {
+        let rearm_delay = rearm_ctgp.then_some(GPU_CTGP_REARM_DELAY);
+        Self::sync_gpu_power_in(Path::new(base), profile, rearm_delay).await;
+    }
+
+    async fn sync_gpu_power_in(
+        base: &Path,
+        profile: &str,
+        rearm_delay: Option<std::time::Duration>,
+    ) {
+        let tgp = base.join("gpu_tgp");
+        let ppab = base.join("gpu_ppab");
+        if !tgp.exists() {
             return;
         }
-        match profile {
-            "performance" => {
-                let _ = sysfs_write_async(&tgp, "1").await;
-                let _ = sysfs_write_async(&ppab, "1").await;
-            }
-            "balanced" => {
-                let _ = sysfs_write_async(&tgp, "0").await;
-                let _ = sysfs_write_async(&ppab, "1").await;
-            }
-            _ => {
-                let _ = sysfs_write_async(&tgp, "0").await;
-                let _ = sysfs_write_async(&ppab, "0").await;
-            }
+        let (tgp, ppab) = (tgp.to_string_lossy(), ppab.to_string_lossy());
+        let (want_ctgp, want_ppab) = gpu_power_targets(profile);
+        let already_on = parse_sysfs_bool(sysfs_read_async(&tgp).await.as_deref()) == Some(true);
+        if let (true, true, Some(delay)) = (want_ctgp, already_on, rearm_delay) {
+            // The firmware already reports cTGP on, but after an AC change (or a boot on
+            // battery) NVIDIA can stay at its battery limit: writing 1 again changes
+            // nothing it notices. Turning cTGP off and on again makes it re-read the
+            // limit (#486).
+            info!("Re-arming GPU cTGP so the NVIDIA driver picks up the AC limit");
+            let _ = sysfs_write_async(&tgp, "0").await;
+            tokio::time::sleep(delay).await;
         }
+        let _ = sysfs_write_async(&tgp, if want_ctgp { "1" } else { "0" }).await;
+        let _ = sysfs_write_async(&ppab, if want_ppab { "1" } else { "0" }).await;
         info!("GPU TGP/PPAB synced for profile '{}'", profile);
     }
 
@@ -1370,14 +1405,25 @@ impl PowerService {
     /// Restore full AC performance state after AC attach: optionally switch to `target_profile`,
     /// re-sync PPD + GPU TGP/PPAB + CPU EPP, and unclamp RAPL PL1/PL2 if firmware left them low (#398).
     pub async fn restore_ac_power_state(&self, target_profile: Option<&str>) {
-        if let Some(target) = target_profile {
-            let _ = self.set_profile_result(target, true).await;
-        }
+        let switched_profile = if let Some(target) = target_profile {
+            // Skip the detached 500 ms post-sync task: restore_ac_power_state runs
+            // GPU power sync (with cTGP re-arm), CPU EPP, and RAPL recovery below,
+            // so a spawned sync_gpu_power(..., false) cannot wake up mid-rearm and
+            // cut short the cTGP off window.
+            self.set_profile_result_inner(target, true, false)
+                .await
+                .is_ok()
+        } else {
+            false
+        };
         let active = self.current_profile().await;
         let is_real_sys = self.sysfs_paths.acpi_platform_profile
             == Path::new("/sys/firmware/acpi/platform_profile");
         if !is_real_sys {
             return;
+        }
+        if switched_profile {
+            tokio::time::sleep(tokio::time::Duration::from_millis(500)).await;
         }
 
         if !Self::has_custom_power_manager() {
@@ -1388,7 +1434,7 @@ impl PowerService {
             let active_epp = active.clone();
             let _ = tokio::task::spawn_blocking(move || Self::sync_cpu_epp(&active_epp)).await;
         }
-        Self::sync_gpu_power(&active).await;
+        Self::sync_gpu_power(&active, true).await;
 
         let (pl_enabled, pl1_w, pl2_w) = {
             let cfg = self.config.lock().await;
@@ -1907,6 +1953,109 @@ impl PowerService {
                 "FAIL".to_string()
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod gpu_power_sync_tests {
+    use super::*;
+
+    fn fake_hp_wmi(tag: &str, tgp: &str, ppab: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("omen-gpu-sync-{}-{}", tag, std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("gpu_tgp"), tgp).unwrap();
+        std::fs::write(dir.join("gpu_ppab"), ppab).unwrap();
+        dir
+    }
+
+    fn read(dir: &Path, name: &str) -> String {
+        std::fs::read_to_string(dir.join(name)).unwrap()
+    }
+
+    #[test]
+    fn targets_per_profile() {
+        assert_eq!(gpu_power_targets("performance"), (true, true));
+        assert_eq!(gpu_power_targets("balanced"), (false, true));
+        assert_eq!(gpu_power_targets("power-saver"), (false, false));
+    }
+
+    #[tokio::test]
+    async fn performance_rearms_ctgp_when_it_was_already_on() {
+        let dir = fake_hp_wmi("rearm", "1\n", "1\n");
+        let dir_task = dir.clone();
+        let handle = tokio::spawn(async move {
+            PowerService::sync_gpu_power_in(
+                &dir_task,
+                "performance",
+                Some(std::time::Duration::from_millis(120)),
+            )
+            .await;
+        });
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(2);
+        let mut saw_off = false;
+        while tokio::time::Instant::now() < deadline {
+            if std::fs::read_to_string(dir.join("gpu_tgp"))
+                .ok()
+                .is_some_and(|s| s.trim() == "0")
+            {
+                saw_off = true;
+                break;
+            }
+            if handle.is_finished() {
+                break;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        handle.await.unwrap();
+        assert!(
+            saw_off,
+            "expected cTGP to be toggled off during re-arm window"
+        );
+        assert_eq!(read(&dir, "gpu_tgp"), "1");
+        assert_eq!(read(&dir, "gpu_ppab"), "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn performance_skips_rearm_delay_when_ctgp_already_off() {
+        let dir = fake_hp_wmi("already-off", "0\n", "0\n");
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(1),
+            PowerService::sync_gpu_power_in(
+                &dir,
+                "performance",
+                Some(std::time::Duration::from_secs(5)),
+            ),
+        )
+        .await;
+        assert!(
+            res.is_ok(),
+            "re-arm delay should not run when cTGP is already off"
+        );
+        assert_eq!(read(&dir, "gpu_tgp"), "1");
+        assert_eq!(read(&dir, "gpu_ppab"), "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn balanced_turns_ctgp_off_and_keeps_boost() {
+        let dir = fake_hp_wmi("balanced", "1\n", "0\n");
+        PowerService::sync_gpu_power_in(&dir, "balanced", Some(std::time::Duration::ZERO)).await;
+        assert_eq!(read(&dir, "gpu_tgp"), "0");
+        assert_eq!(read(&dir, "gpu_ppab"), "1");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn missing_attributes_are_left_alone() {
+        let dir = std::env::temp_dir().join(format!("omen-gpu-sync-none-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        PowerService::sync_gpu_power_in(&dir, "performance", Some(std::time::Duration::ZERO)).await;
+        assert!(!dir.join("gpu_tgp").exists());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 
