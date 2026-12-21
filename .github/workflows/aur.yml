@@ -3,6 +3,12 @@ name: Publish AUR (omen-space-git)
 on:
   release:
     types: [published]
+  push:
+    branches: [main]
+    paths:
+      - PKGBUILD
+      - .SRCINFO
+      - omen-space.install
   workflow_dispatch:
 
 permissions:
@@ -20,6 +26,8 @@ jobs:
     steps:
       - name: Check out repository
         uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - name: Verify AUR SSH secret is configured
         env:
@@ -50,6 +58,17 @@ jobs:
           git clone ssh://aur@aur.archlinux.org/omen-space-git.git /tmp/aur-repo
           cp PKGBUILD .SRCINFO omen-space.install /tmp/aur-repo/
 
+          NEW_PKGVER="$(git describe --long --tags | sed 's/\([^-]*-\)g/r\1/;s/-/./g;s/^v//')"
+          if [ -z "$NEW_PKGVER" ]; then
+            echo "::error::Failed to compute pkgver from git tags."
+            exit 1
+          fi
+
+          sed -i "s/^pkgver=.*/pkgver=${NEW_PKGVER}/" /tmp/aur-repo/PKGBUILD
+          sed -i "s/^\([[:space:]]*pkgver = \).*/\1${NEW_PKGVER}/" /tmp/aur-repo/.SRCINFO
+          grep -qx "pkgver=${NEW_PKGVER}" /tmp/aur-repo/PKGBUILD
+          grep -qx $'\tpkgver = '"${NEW_PKGVER}" /tmp/aur-repo/.SRCINFO
+
           cd /tmp/aur-repo
           git add PKGBUILD .SRCINFO omen-space.install
           if git diff --cached --quiet; then
@@ -57,9 +76,8 @@ jobs:
             exit 0
           fi
 
-          PKGVER="$(grep -m1 '^pkgver=' PKGBUILD | cut -d= -f2)"
           PKGREL="$(grep -m1 '^pkgrel=' PKGBUILD | cut -d= -f2)"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git commit -m "chore: update omen-space-git to ${PKGVER}-${PKGREL}"
+          git commit -m "chore: update omen-space-git to ${NEW_PKGVER}-${PKGREL}"
           git push origin master
