@@ -10,6 +10,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 pub const SYSFS_MACRO_TABLE_PATH: &str = "/sys/devices/platform/hp-wmi/macro_table";
+pub const SYSFS_MACRO_ENABLE_PATH: &str = "/sys/devices/platform/hp-wmi/macro_keys_enable";
+pub const SYSFS_MACRO_SOURCE_PATH: &str = "/sys/devices/platform/hp-wmi/macro_keys_source";
 pub const CONFIG_PATH: &str = "/etc/omen-space/macros.json";
 /// Hard upper bound on incoming D-Bus macro configuration JSON payloads.
 pub const MAX_CONFIG_JSON_BYTES: usize = 64 * 1024;
@@ -19,6 +21,48 @@ static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 pub fn is_supported() -> bool {
     Path::new(SYSFS_MACRO_TABLE_PATH).exists()
+}
+
+pub fn is_toggle_available() -> bool {
+    Path::new(SYSFS_MACRO_ENABLE_PATH).exists()
+}
+
+fn macro_source_from_paths(source_path: &Path, table_path: &Path) -> String {
+    if let Ok(raw) = fs::read_to_string(source_path) {
+        match raw.trim() {
+            "verified" => return "verified".to_string(),
+            "experimental" => return "experimental".to_string(),
+            "off" => return "off".to_string(),
+            _ => {}
+        }
+    }
+    if table_path.exists() {
+        "experimental".to_string()
+    } else {
+        "off".to_string()
+    }
+}
+
+pub fn macro_source() -> String {
+    macro_source_from_paths(
+        Path::new(SYSFS_MACRO_SOURCE_PATH),
+        Path::new(SYSFS_MACRO_TABLE_PATH),
+    )
+}
+
+fn set_hardware_enabled_at(enabled: bool, sysfs_path: &Path) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut file = OpenOptions::new()
+        .write(true)
+        .open(sysfs_path)
+        .map_err(|e| format!("Failed to open {}: {e}", sysfs_path.display()))?;
+    let val = if enabled { b"1\n" } else { b"0\n" };
+    file.write_all(val)
+        .map_err(|e| format!("Failed to write {}: {e}", sysfs_path.display()))
+}
+
+pub fn set_hardware_enabled(enabled: bool) -> Result<(), String> {
+    set_hardware_enabled_at(enabled, Path::new(SYSFS_MACRO_ENABLE_PATH))
 }
 
 pub(crate) fn parse_config_json(raw: &str) -> Result<MacroConfig, String> {
@@ -309,6 +353,44 @@ mod tests {
             .mode()
             & 0o777;
         assert_eq!(mode, 0o600);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn macro_source_and_toggle_write() {
+        let dir = temp_dir("source");
+        let source_path = dir.join("macro_keys_source");
+        let table_path = dir.join("macro_table");
+
+        // No source node and no table -> off.
+        assert_eq!(macro_source_from_paths(&source_path, &table_path), "off");
+
+        // No source node but table present -> experimental.
+        fs::write(&table_path, b"").expect("create table");
+        assert_eq!(
+            macro_source_from_paths(&source_path, &table_path),
+            "experimental"
+        );
+
+        // Source node values win.
+        for value in ["verified", "experimental", "off"] {
+            fs::write(&source_path, format!("{value}\n")).expect("write source");
+            assert_eq!(macro_source_from_paths(&source_path, &table_path), value);
+        }
+        // Unknown content falls back to node presence.
+        fs::write(&source_path, "garbage").expect("write garbage");
+        assert_eq!(
+            macro_source_from_paths(&source_path, &table_path),
+            "experimental"
+        );
+
+        let enable_path = dir.join("macro_keys_enable");
+        fs::write(&enable_path, b"").expect("create enable node");
+        set_hardware_enabled_at(true, &enable_path).expect("enable macro keys");
+        assert_eq!(fs::read_to_string(&enable_path).unwrap(), "1\n");
+        set_hardware_enabled_at(false, &enable_path).expect("disable macro keys");
+        assert_eq!(fs::read_to_string(&enable_path).unwrap(), "0\n");
+        assert!(set_hardware_enabled_at(true, &dir.join("missing")).is_err());
         let _ = fs::remove_dir_all(&dir);
     }
 }

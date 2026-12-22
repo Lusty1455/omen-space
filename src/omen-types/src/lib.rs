@@ -700,6 +700,12 @@ pub trait Platform {
     async fn apply_app_update(&self) -> zbus::Result<String>;
     async fn toggle_overlay(&self) -> zbus::Result<String>;
     async fn get_macro_supported(&self) -> zbus::Result<bool>;
+    /// Whether the hp-wmi runtime macro enable toggle sysfs node exists.
+    async fn get_macro_toggle_available(&self) -> zbus::Result<bool>;
+    /// Macro key enablement source: `"off"`, `"verified"` or `"experimental"`.
+    async fn get_macro_source(&self) -> zbus::Result<String>;
+    /// Toggle hardware macro keys at runtime and optionally remap KP1-KP6 to F13-F18.
+    async fn set_macro_enabled(&self, enabled: bool, remap_kp_to_fkeys: bool) -> zbus::Result<()>;
     async fn get_macro_config(&self) -> zbus::Result<String>;
     async fn set_macro_config(&self, config_json: &str) -> zbus::Result<()>;
     async fn reset_macro_config(&self) -> zbus::Result<()>;

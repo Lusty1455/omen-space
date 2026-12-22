@@ -259,6 +259,12 @@ static const char *const omen_timed_thermal_profile_boards[] = {
 static DEFINE_MUTEX(hp_wmi_macro_mutex);
 static u8 *hp_wmi_macro_table_cache;
 
+static bool hp_wmi_macro_keys_enabled;
+
+static int hp_wmi_macro_key_setup(void);
+static void hp_wmi_macro_key_disable(void);
+static const struct attribute_group hp_wmi_macro_group;
+
 /*
  * DMI board names of verified Omen laptops with the P1-P6 macro keys
  * (WMI GM 0x0F / 0x17).  GM28[7] is the GPU MUX capability mask, not a
@@ -291,6 +297,27 @@ static bool is_omen_macro_key_board(void)
 	return match_string(omen_macro_key_boards,
 			    ARRAY_SIZE(omen_macro_key_boards),
 			    board_name) >= 0;
+}
+
+static bool is_verified_omen_macro_key_board(void)
+{
+	const char *board_name = dmi_get_system_info(DMI_BOARD_NAME);
+
+	if (!board_name)
+		return false;
+
+	return match_string(omen_macro_key_boards,
+			    ARRAY_SIZE(omen_macro_key_boards),
+			    board_name) >= 0;
+}
+
+static const char *hp_wmi_macro_keys_source(void)
+{
+	if (!READ_ONCE(hp_wmi_macro_keys_enabled))
+		return "off";
+	if (is_verified_omen_macro_key_board())
+		return "verified";
+	return "experimental";
 }
 
 /* DMI board names of Victus 16-d and 16-e laptops */
@@ -2179,6 +2206,49 @@ static ssize_t battery_charge_mode_store(struct device *dev,
 
 static DEVICE_ATTR_RW(battery_charge_mode);
 
+static ssize_t macro_keys_enable_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%d\n", READ_ONCE(hp_wmi_macro_keys_enabled) ? 1 : 0);
+}
+
+static ssize_t macro_keys_enable_store(struct device *dev,
+				       struct device_attribute *attr,
+				       const char *buf, size_t count)
+{
+	bool enable;
+	int ret;
+
+	ret = kstrtobool(buf, &enable);
+	if (ret)
+		return ret;
+
+	if (enable) {
+		ret = hp_wmi_macro_key_setup();
+		if (ret)
+			return ret;
+	} else {
+		hp_wmi_macro_key_disable();
+	}
+
+	ret = sysfs_update_group(&dev->kobj, &hp_wmi_macro_group);
+	if (ret)
+		pr_warn("Failed to update macro_table sysfs visibility (%d)\n", ret);
+
+	return count;
+}
+
+static DEVICE_ATTR(macro_keys_enable, 0600,
+		   macro_keys_enable_show, macro_keys_enable_store);
+
+static ssize_t macro_keys_source_show(struct device *dev,
+				      struct device_attribute *attr, char *buf)
+{
+	return sysfs_emit(buf, "%s\n", hp_wmi_macro_keys_source());
+}
+
+static DEVICE_ATTR_RO(macro_keys_source);
+
 static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_display.attr,
 	&dev_attr_hddtemp.attr,
@@ -2193,6 +2263,8 @@ static struct attribute *hp_wmi_attrs[] = {
 	&dev_attr_gpu_mux_supported_modes.attr,
 	&dev_attr_chassis_temp.attr,
 	&dev_attr_battery_charge_mode.attr,
+	&dev_attr_macro_keys_enable.attr,
+	&dev_attr_macro_keys_source.attr,
 	NULL,
 };
 
@@ -2357,7 +2429,7 @@ static umode_t hp_wmi_macro_table_is_visible(struct kobject *kobj,
 					     HPWMI_BIN_VISIBLE_CONST struct bin_attribute *attr,
 					     int n)
 {
-	return is_omen_macro_key_board() ? attr->attr.mode : 0;
+	return READ_ONCE(hp_wmi_macro_keys_enabled) ? attr->attr.mode : 0;
 }
 
 static HPWMI_BIN_ATTR_CONST struct bin_attribute macro_table_bin_attr = {
@@ -2380,14 +2452,18 @@ static struct bin_attribute *hp_wmi_bin_attrs[] = {
 };
 
 static const struct attribute_group hp_wmi_group = {
-	.attrs          = hp_wmi_attrs,
-	.is_visible     = hp_wmi_attrs_is_visible,
+	.attrs      = hp_wmi_attrs,
+	.is_visible = hp_wmi_attrs_is_visible,
+};
+
+static const struct attribute_group hp_wmi_macro_group = {
 	.bin_attrs      = hp_wmi_bin_attrs,
 	.is_bin_visible = hp_wmi_macro_table_is_visible,
 };
 
 static const struct attribute_group *hp_wmi_groups[] = {
 	&hp_wmi_group,
+	&hp_wmi_macro_group,
 	NULL,
 };
 
@@ -3756,9 +3832,12 @@ static int hp_wmi_macro_key_setup(void)
 	}
 
 	ret = hp_wmi_macro_table_apply(table);
-	if (!ret && new_cache) {
-		hp_wmi_macro_table_cache = new_cache;
-		new_cache = NULL;
+	if (!ret) {
+		if (new_cache) {
+			hp_wmi_macro_table_cache = new_cache;
+			new_cache = NULL;
+		}
+		WRITE_ONCE(hp_wmi_macro_keys_enabled, true);
 	}
 	mutex_unlock(&hp_wmi_macro_mutex);
 
@@ -3780,6 +3859,7 @@ static void hp_wmi_macro_key_disable(void)
 
 	kfree(hp_wmi_macro_table_cache);
 	hp_wmi_macro_table_cache = NULL;
+	WRITE_ONCE(hp_wmi_macro_keys_enabled, false);
 	mutex_unlock(&hp_wmi_macro_mutex);
 }
 
@@ -3855,7 +3935,7 @@ static void __exit hp_wmi_bios_remove(struct platform_device *device)
 #endif
 	}
 
-	if (is_omen_macro_key_board())
+	if (READ_ONCE(hp_wmi_macro_keys_enabled))
 		hp_wmi_macro_key_disable();
 }
 
@@ -3887,7 +3967,7 @@ static int hp_wmi_resume_handler(struct device *device)
 				  hp_wmi_get_sw_state(HPWMI_WWAN),
 				  hp_wmi_get_hw_state(HPWMI_WWAN));
 
-	if (is_omen_macro_key_board()) {
+	if (READ_ONCE(hp_wmi_macro_keys_enabled)) {
 		int err = hp_wmi_macro_key_setup();
 
 		if (err)
