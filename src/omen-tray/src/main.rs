@@ -662,6 +662,88 @@ async fn wait_for_status_notifier_watcher() {
     }
 }
 
+fn spawn_custom_command(command: &str) {
+    let trimmed = command.trim();
+    if trimmed.is_empty() || trimmed.len() > omen_types::hotkey_actions::MAX_CUSTOM_COMMAND_BYTES {
+        warn!("Ignoring invalid custom command (len={})", trimmed.len());
+        return;
+    }
+    omen_types::repair_graphical_session_env();
+    match Command::new("/bin/sh")
+        .args(["-c", trimmed])
+        .stdin(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(mut child) => {
+            info!("Spawned custom hotkey command (pid {})", child.id());
+            std::thread::spawn(move || {
+                let _ = child.wait();
+            });
+        }
+        Err(e) => {
+            error!("Failed to spawn custom hotkey command: {}", e);
+        }
+    }
+}
+
+async fn cycle_power_profile() {
+    let cur = fetch_power_profile()
+        .await
+        .unwrap_or_else(|| "balanced".into());
+    let next = match cur.as_str() {
+        "power-saver" | "quiet" => "balanced",
+        "balanced" => "performance",
+        _ => "power-saver",
+    };
+    info!("Cycling power profile: {} -> {}", cur, next);
+    set_power_profile(next).await;
+}
+
+async fn dispatch_hotkey_action(key_name: &str) {
+    use omen_types::hotkey_actions::{HotkeyAction, HotkeyActionsConfig};
+
+    if key_name == "overlay" {
+        info!("Overlay hotkey detected, toggling overlay...");
+        spawn_overlay();
+        return;
+    }
+
+    let cfg = HotkeyActionsConfig::load_from_user_settings();
+    let Some(action) = cfg.action_for_key(key_name) else {
+        // "calc" (and unknown keys) fall through so the desktop environment
+        // opens the system calculator natively.
+        return;
+    };
+
+    match action {
+        HotkeyAction::Default => {
+            if key_name == "omen" {
+                info!("OMEN key detected, launching GUI...");
+                spawn_gui();
+            }
+        }
+        HotkeyAction::OpenGui => {
+            info!("Hotkey '{}' -> launching GUI...", key_name);
+            spawn_gui();
+        }
+        HotkeyAction::ToggleOverlay => {
+            info!("Hotkey '{}' -> toggling overlay...", key_name);
+            spawn_overlay();
+        }
+        HotkeyAction::CyclePowerProfile => {
+            info!("Hotkey '{}' -> cycling power profile...", key_name);
+            cycle_power_profile().await;
+        }
+        HotkeyAction::RunCommand { command } => {
+            info!("Hotkey '{}' -> running custom command...", key_name);
+            spawn_custom_command(&command);
+        }
+        HotkeyAction::Disabled => {
+            info!("Hotkey '{}' is disabled by user config", key_name);
+        }
+    }
+}
+
 #[tokio::main]
 async fn main() {
     omen_types::repair_graphical_session_env();
@@ -701,13 +783,7 @@ async fn main() {
                             while let Some(msg) = stream.next().await {
                                 if let Ok(args) = msg.args() {
                                     let key_name = args.key_name();
-                                    if *key_name == "omen" {
-                                        info!("OMEN key detected, launching GUI...");
-                                        spawn_gui();
-                                    } else if *key_name == "overlay" {
-                                        info!("Overlay hotkey detected, toggling overlay...");
-                                        spawn_overlay();
-                                    }
+                                    dispatch_hotkey_action(key_name).await;
                                 }
                             }
                             warn!("Hotkey signal stream ended; resubscribing");

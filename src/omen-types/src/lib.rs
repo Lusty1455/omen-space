@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use zbus::proxy;
 
 pub mod hotkey;
+pub mod hotkey_actions;
 pub mod i18n;
 pub mod macro_keys;
 pub mod package;
