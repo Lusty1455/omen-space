@@ -444,7 +444,7 @@ impl PlatformService {
                 g.config.macro_keys_enabled,
                 g.config.macro_hwdb_remap,
                 g.static_info
-                    .get("board_name")
+                    .get("board_id")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
             );
@@ -698,6 +698,7 @@ const STATIC_MACRO_HWDB_BOARDS: &[&str] = &["88F7", "8BB0"];
 pub(crate) fn is_valid_dmi_board_name(board: &str) -> bool {
     !board.is_empty()
         && board.len() <= 32
+        && !board.eq_ignore_ascii_case("unknown")
         && board
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
@@ -1254,7 +1255,7 @@ impl PlatformService {
                 g.config.prtsc_fix,
                 g.config.f1_fix,
                 g.static_info
-                    .get("board_name")
+                    .get("board_id")
                     .and_then(|v| v.as_str())
                     .map(str::to_string),
             )
@@ -1342,7 +1343,7 @@ impl PlatformService {
             g.config.save();
             if crate::macro_keys::is_supported() && g.config.macro_hwdb_remap {
                 g.static_info
-                    .get("board_name")
+                    .get("board_id")
                     .and_then(|v| v.as_str())
                     .map(str::to_string)
             } else {
@@ -1697,6 +1698,12 @@ mod tests {
             let bad = build_hwdb_rules_content_with_board(false, false, Some(bad_board));
             assert!(!bad.contains("BAD"));
             assert!(!bad.contains(":rn*:*"));
+        }
+        // read_dmi() fallback string "Unknown" must never be emitted.
+        for fallback in ["Unknown", "unknown", "UNKNOWN"] {
+            assert!(!is_valid_dmi_board_name(fallback), "{fallback:?}");
+            let bad = build_hwdb_rules_content_with_board(false, false, Some(fallback));
+            assert!(!bad.contains(":rnUnknown:*"));
         }
     }
 

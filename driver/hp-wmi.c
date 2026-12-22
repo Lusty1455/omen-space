@@ -3852,6 +3852,10 @@ static void hp_wmi_macro_key_disable(void)
 	int ret;
 
 	mutex_lock(&hp_wmi_macro_mutex);
+	if (!READ_ONCE(hp_wmi_macro_keys_enabled)) {
+		mutex_unlock(&hp_wmi_macro_mutex);
+		return;
+	}
 	ret = hp_wmi_perform_query(HPWMI_MACRO_MODE_SET, HPWMI_GM,
 				   &macro_disable, sizeof(macro_disable), 0);
 	if (ret)

@@ -616,10 +616,14 @@ fn build_general_page(
             syncing_init.set(true);
             let is_on = source != "off";
             let verified = source == "verified";
-            if !toggle_avail && !supported {
-                hw_row.set_active(false);
+            if !toggle_avail {
+                hw_row.set_active(is_on);
                 hw_row.set_sensitive(false);
-                hw_row.set_subtitle(i18n::t("macro_hw_toggle_need_driver"));
+                if !supported {
+                    hw_row.set_subtitle(i18n::t("macro_hw_toggle_need_driver"));
+                } else {
+                    hw_row.set_subtitle(i18n::t("macro_hw_toggle_sub"));
+                }
             } else {
                 hw_row.set_sensitive(true);
                 hw_row.set_subtitle(i18n::t("macro_hw_toggle_sub"));
@@ -664,6 +668,11 @@ fn build_general_page(
                         let remap_usable = want && source != "verified";
                         remap_c.set_visible(remap_usable);
                         remap_c.set_sensitive(remap_usable);
+                        if !want && remap_c.is_active() {
+                            syncing_done.set(true);
+                            remap_c.set_active(false);
+                            syncing_done.set(false);
+                        }
                     }
                     Err(_) => {
                         syncing_done.set(true);

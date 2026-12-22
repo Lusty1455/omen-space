@@ -1114,10 +1114,7 @@ pub fn build_page() -> gtk::Box {
                 .as_ref()
                 .and_then(glib::WeakRef::upgrade)
             {
-                omen_row.set_subtitle(&glib::markup_escape_text(&action_label(
-                    &actions.omen,
-                    true,
-                )));
+                omen_row.set_subtitle(&action_label(&actions.omen, true));
             }
 
             let rows = state.rows.borrow();
@@ -1401,19 +1398,29 @@ pub fn build_page() -> gtk::Box {
                     return;
                 };
                 let layer = state_c.layer.get();
-                let had_action = if layer == 0 {
-                    let mut actions = state_c.actions.borrow_mut();
-                    let prev = actions
-                        .action_for_p_index(key_idx)
-                        .is_some_and(HotkeyAction::is_custom_software_action);
-                    if prev {
-                        actions.set_action_for_p_index(key_idx, HotkeyAction::Default);
-                        let _ = actions.save_to_user_settings();
+                if layer == 0 {
+                    let maybe_next = {
+                        let actions = state_c.actions.borrow();
+                        if actions
+                            .action_for_p_index(key_idx)
+                            .is_some_and(HotkeyAction::is_custom_software_action)
+                        {
+                            let mut next = actions.clone();
+                            next.set_action_for_p_index(key_idx, HotkeyAction::Default);
+                            Some(next)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(next) = maybe_next {
+                        if let Err(e) = next.save_to_user_settings() {
+                            let msg = format!("{}: {}", i18n::t("macro_save_failed"), e);
+                            toast(&btn, &msg);
+                            return;
+                        }
+                        *state_c.actions.borrow_mut() = next;
                     }
-                    prev
-                } else {
-                    false
-                };
+                }
                 let candidate = {
                     let mut config = state_c.config.borrow_mut();
                     let Some(slot) = config
@@ -1444,11 +1451,9 @@ pub fn build_page() -> gtk::Box {
                             }
                         }
                         Err(e) => {
-                            if !had_action {
-                                if let Some(btn) = btn_w.upgrade() {
-                                    let msg = format!("{}: {}", i18n::t("macro_save_failed"), e);
-                                    toast(&btn, &msg);
-                                }
+                            if let Some(btn) = btn_w.upgrade() {
+                                let msg = format!("{}: {}", i18n::t("macro_save_failed"), e);
+                                toast(&btn, &msg);
                             }
                             let reloaded = crate::settings_backup_ui::on_runtime(async {
                                 crate::daemon_client::get_macro_config().await
@@ -2168,20 +2173,25 @@ fn open_action_dialog(
             }
 
             {
-                let mut actions = state_c.actions.borrow_mut();
-                match target {
-                    ActionTarget::OmenKey => actions.omen = new_action.clone(),
-                    ActionTarget::PKey(idx) => {
-                        actions.set_action_for_p_index(idx, new_action.clone());
+                let candidate = {
+                    let actions = state_c.actions.borrow();
+                    let mut candidate = actions.clone();
+                    match target {
+                        ActionTarget::OmenKey => candidate.omen = new_action.clone(),
+                        ActionTarget::PKey(idx) => {
+                            candidate.set_action_for_p_index(idx, new_action.clone());
+                        }
                     }
-                }
-                if let Err(e) = actions.save_to_user_settings() {
+                    candidate
+                };
+                if let Err(e) = candidate.save_to_user_settings() {
                     if let Some(err) = err_w.upgrade() {
                         err.set_label(&format!("{}: {}", i18n::t("macro_action_save_failed"), e));
                         err.set_visible(true);
                     }
                     return;
                 }
+                *state_c.actions.borrow_mut() = candidate;
             }
 
             let maybe_reset_hw = match target {
