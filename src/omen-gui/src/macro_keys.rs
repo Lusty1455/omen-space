@@ -11,6 +11,7 @@ use gtk::gdk;
 use gtk::glib;
 use gtk::prelude::*;
 use libadwaita as adw;
+use omen_types::hotkey_actions::{HotkeyAction, HotkeyActionsConfig};
 use omen_types::macro_keys::{
     default_macro_key_name, evdev_code_to_macro_key, format_sequence_steps, format_shortcut_keys,
     is_supported_macro_key, MacroBinding, MacroConfig, MacroStep, MACRO_KEYS_PER_LAYER,
@@ -21,10 +22,64 @@ use std::rc::Rc;
 
 struct SharedState {
     config: RefCell<MacroConfig>,
+    actions: RefCell<HotkeyActionsConfig>,
+    macro_source: RefCell<String>,
+    remap_enabled: Cell<bool>,
     layer: Cell<usize>,
     rows: RefCell<Vec<glib::WeakRef<adw::ActionRow>>>,
     keycaps: RefCell<Vec<glib::WeakRef<gtk::Label>>>,
+    action_btns: RefCell<Vec<glib::WeakRef<gtk::Button>>>,
     clear_btns: RefCell<Vec<glib::WeakRef<gtk::Button>>>,
+    omen_row: RefCell<Option<glib::WeakRef<adw::ActionRow>>>,
+}
+
+fn hwdb_has_board_remap(board_name: &str) -> bool {
+    let board = board_name.trim();
+    if board.is_empty() {
+        return false;
+    }
+    let marker = format!(":rn{board}:");
+    std::fs::read_to_string("/etc/udev/hwdb.d/90-hp-keyboard-fixes.hwdb")
+        .is_ok_and(|content| content.contains(&marker))
+}
+
+fn action_label(action: &HotkeyAction, is_omen_key: bool) -> String {
+    match action {
+        HotkeyAction::Default => {
+            if is_omen_key {
+                i18n::t("macro_action_default_omen").to_string()
+            } else {
+                i18n::t("macro_action_default_pkey").to_string()
+            }
+        }
+        HotkeyAction::OpenGui => i18n::t("macro_action_open_gui").to_string(),
+        HotkeyAction::ToggleOverlay => i18n::t("macro_action_toggle_overlay").to_string(),
+        HotkeyAction::CyclePowerProfile => i18n::t("macro_action_cycle_power").to_string(),
+        HotkeyAction::RunCommand { command } => {
+            i18n::t("macro_action_cmd_prefix").replace("{cmd}", command.trim())
+        }
+        HotkeyAction::Disabled => i18n::t("macro_action_disabled").to_string(),
+    }
+}
+
+fn slot_title(
+    layer: usize,
+    key_idx: usize,
+    binding: Option<&MacroBinding>,
+    actions: &HotkeyActionsConfig,
+) -> (String, bool) {
+    if layer == 0 {
+        if let Some(action) = actions.action_for_p_index(key_idx) {
+            if action.is_custom_software_action() {
+                return (action_label(action, false), true);
+            }
+        }
+    }
+    let is_custom = binding.is_some_and(|b| !matches!(b, MacroBinding::Default));
+    let label = binding
+        .map(|b| binding_label(b, key_idx))
+        .unwrap_or_default();
+    (label, is_custom)
 }
 
 fn row_icon(icon_name: &str) -> gtk::Image {
@@ -107,10 +162,8 @@ const GUIDE_STEP_COUNT: usize = 4;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum HardwareMatchTier {
     Verified,
-    PriorityTier1,
-    PriorityTier2,
-    NotApplicable,
-    Unknown,
+    OmenSeries,
+    VictusOrOther,
 }
 
 fn classify_hardware(board_name: &str, product_name: &str) -> HardwareMatchTier {
@@ -120,38 +173,13 @@ fn classify_hardware(board_name: &str, product_name: &str) -> HardwareMatchTier 
     if matches!(board.as_str(), "88F7" | "8BB0") {
         return HardwareMatchTier::Verified;
     }
-    if matches!(board.as_str(), "8A17" | "8A18")
-        || product.contains("17-ck0")
-        || product.contains("17t-ck0")
-        || product.contains("17-ck1")
-        || product.contains("17t-ck1")
-        || product.contains("17-cm")
-        || product.contains("17t-cm")
-    {
-        return HardwareMatchTier::PriorityTier1;
+    if product.contains("victus") {
+        return HardwareMatchTier::VictusOrOther;
     }
-    if board == "8603"
-        || product.contains("17-ck2")
-        || product.contains("17t-ck2")
-        || product.contains("17-cb")
-        || product.contains("17t-cb")
-        || product.contains("15-dg")
-        || product.contains("17-an")
-        || product.contains("17t-an")
-        || product.contains("17-ap")
-        || product.contains("17t-ap")
-    {
-        return HardwareMatchTier::PriorityTier2;
+    if product.contains("omen") {
+        return HardwareMatchTier::OmenSeries;
     }
-    if product.contains("victus")
-        || product.contains("17-db")
-        || product.contains("15-50")
-        || product.contains("15-51")
-        || product.contains("15-52")
-    {
-        return HardwareMatchTier::NotApplicable;
-    }
-    HardwareMatchTier::Unknown
+    HardwareMatchTier::VictusOrOther
 }
 
 fn guide_settings_path() -> Option<std::path::PathBuf> {
@@ -215,28 +243,19 @@ fn set_guide_dismissed(dismissed: bool) {
 fn match_tier_badge(tier: HardwareMatchTier) -> (&'static str, &'static str) {
     match tier {
         HardwareMatchTier::Verified => (i18n::t("macro_tier_verified_badge"), "badge-ok"),
-        HardwareMatchTier::PriorityTier1 => (i18n::t("macro_tier_priority1_badge"), "badge-ok"),
-        HardwareMatchTier::PriorityTier2 => (i18n::t("macro_tier_priority2_badge"), "badge-warn"),
-        HardwareMatchTier::NotApplicable => {
-            (i18n::t("macro_tier_not_applicable_badge"), "badge-neutral")
-        }
-        HardwareMatchTier::Unknown => (i18n::t("macro_tier_unknown_badge"), "badge-neutral"),
+        HardwareMatchTier::OmenSeries => (i18n::t("macro_tier_omen_badge"), "badge-warn"),
+        HardwareMatchTier::VictusOrOther => (i18n::t("macro_tier_victus_badge"), "badge-neutral"),
     }
 }
 
 fn match_tier_hint(snap: &HardwareSnapshot, tier: HardwareMatchTier) -> String {
     match tier {
-        HardwareMatchTier::PriorityTier1 => {
-            i18n::t("macro_match_priority1_hint").replace("{product}", &snap.product_name)
+        HardwareMatchTier::Verified => i18n::t("macro_models_verified_sub").to_string(),
+        HardwareMatchTier::OmenSeries => {
+            i18n::t("macro_match_omen_hint").replace("{product}", &snap.product_name)
         }
-        HardwareMatchTier::PriorityTier2 => {
-            i18n::t("macro_match_priority2_hint").replace("{product}", &snap.product_name)
-        }
-        HardwareMatchTier::NotApplicable => {
-            i18n::t("macro_match_not_applicable_hint").replace("{product}", &snap.product_name)
-        }
-        HardwareMatchTier::Verified | HardwareMatchTier::Unknown => {
-            i18n::t("macro_match_unknown_hint").replace("{board}", &snap.board_name)
+        HardwareMatchTier::VictusOrOther => {
+            i18n::t("macro_match_victus_hint").replace("{product}", &snap.product_name)
         }
     }
 }
@@ -253,49 +272,53 @@ fn build_models_group(expanded_by_default: bool) -> (adw::PreferencesGroup, adw:
         .build();
     expander.add_prefix(&row_icon("os-computer-symbolic"));
 
-    let rows: [(&str, &str, &str, &str, &str); 4] = [
-        (
-            "os-check-circle-symbolic",
-            "macro_models_verified_title",
-            "macro_models_verified_sub",
-            "macro_tier_verified_badge",
-            "badge-ok",
-        ),
-        (
-            "os-star-symbolic",
-            "macro_models_tier1_title",
-            "macro_models_tier1_sub",
-            "macro_tier_priority1_badge",
-            "badge-ok",
-        ),
-        (
-            "os-warning-symbolic",
-            "macro_models_tier2_title",
-            "macro_models_tier2_sub",
-            "macro_tier_priority2_badge",
-            "badge-warn",
-        ),
-        (
-            "os-ban-symbolic",
-            "macro_models_na_title",
-            "macro_models_na_sub",
-            "macro_tier_not_applicable_badge",
-            "badge-neutral",
-        ),
+    struct ModelRowSpec {
+        icon: &'static str,
+        title_key: &'static str,
+        sub_key: &'static str,
+        badge: Option<(&'static str, &'static str)>,
+    }
+    let rows = [
+        ModelRowSpec {
+            icon: "os-check-circle-symbolic",
+            title_key: "macro_models_verified_title",
+            sub_key: "macro_models_verified_sub",
+            badge: Some(("macro_tier_verified_badge", "badge-ok")),
+        },
+        ModelRowSpec {
+            icon: "os-star-symbolic",
+            title_key: "macro_models_omen_title",
+            sub_key: "macro_models_omen_sub",
+            badge: Some(("macro_tier_omen_badge", "badge-warn")),
+        },
+        ModelRowSpec {
+            icon: "os-ban-symbolic",
+            title_key: "macro_models_victus_title",
+            sub_key: "macro_models_victus_sub",
+            badge: Some(("macro_tier_victus_badge", "badge-neutral")),
+        },
+        ModelRowSpec {
+            icon: "os-warning-symbolic",
+            title_key: "macro_models_numpad_title",
+            sub_key: "macro_models_numpad_sub",
+            badge: None,
+        },
     ];
 
-    for (icon_name, title_key, sub_key, badge_key, badge_css) in rows {
+    for spec in rows {
         let row = adw::ActionRow::builder()
-            .title(i18n::t(title_key))
-            .subtitle(i18n::t(sub_key))
+            .title(i18n::t(spec.title_key))
+            .subtitle(i18n::t(spec.sub_key))
             .build();
-        row.add_prefix(&row_icon(icon_name));
-        let badge = gtk::Label::builder()
-            .label(i18n::t(badge_key))
-            .css_classes([badge_css])
-            .valign(gtk::Align::Center)
-            .build();
-        row.add_suffix(&badge);
+        row.add_prefix(&row_icon(spec.icon));
+        if let Some((badge_key, badge_css)) = spec.badge {
+            let badge = gtk::Label::builder()
+                .label(i18n::t(badge_key))
+                .css_classes([badge_css])
+                .valign(gtk::Align::Center)
+                .build();
+            row.add_suffix(&badge);
+        }
         expander.add_row(&row);
     }
 
@@ -311,7 +334,9 @@ fn open_guide_dialog(
     let dialog = gtk::Window::builder()
         .title(i18n::t("macro_guide_dialog_title"))
         .modal(true)
-        .default_width(540)
+        .default_width(640)
+        .default_height(500)
+        .resizable(false)
         .build();
     if let Some(parent) = anchor
         .root()
@@ -323,6 +348,7 @@ fn open_guide_dialog(
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(16)
+        .vexpand(true)
         .margin_top(20)
         .margin_bottom(20)
         .margin_start(22)
@@ -361,7 +387,8 @@ fn open_guide_dialog(
         .transition_type(gtk::StackTransitionType::SlideLeftRight)
         .transition_duration(180)
         .hhomogeneous(true)
-        .vhomogeneous(false)
+        .vhomogeneous(true)
+        .vexpand(true)
         .build();
 
     let steps: [(&str, &str, &str); GUIDE_STEP_COUNT] = [
@@ -391,6 +418,8 @@ fn open_guide_dialog(
         let card = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .spacing(12)
+            .vexpand(true)
+            .valign(gtk::Align::Fill)
             .css_classes(["os-panel"])
             .build();
         let card_hdr = gtk::Box::builder()
@@ -414,14 +443,22 @@ fn open_guide_dialog(
                 .build(),
         );
         card.append(&card_hdr);
-        card.append(
+        let body_scroll = gtk::ScrolledWindow::builder()
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vscrollbar_policy(gtk::PolicyType::Automatic)
+            .vexpand(true)
+            .build();
+        body_scroll.set_child(Some(
             &gtk::Label::builder()
                 .label(i18n::t(body_key))
                 .halign(gtk::Align::Start)
+                .valign(gtk::Align::Start)
                 .xalign(0.0)
+                .yalign(0.0)
                 .wrap(true)
                 .build(),
-        );
+        ));
+        card.append(&body_scroll);
         stack.add_named(&card, Some(&format!("step-{idx}")));
     }
     root.append(&stack);
@@ -442,14 +479,17 @@ fn open_guide_dialog(
     let skip_btn = gtk::Button::builder()
         .label(i18n::t("macro_guide_skip_tutorial"))
         .css_classes(["flat"])
+        .width_request(96)
         .build();
     let nav_spacer = gtk::Box::builder().hexpand(true).build();
     let prev_btn = gtk::Button::builder()
         .label(i18n::t("macro_guide_prev"))
+        .width_request(92)
         .build();
     let next_btn = gtk::Button::builder()
         .label(i18n::t("macro_guide_next"))
         .css_classes(["suggested-action"])
+        .width_request(92)
         .build();
     nav_row.append(&skip_btn);
     nav_row.append(&nav_spacer);
@@ -950,13 +990,12 @@ pub fn build_page() -> gtk::Box {
             .halign(gtk::Align::Start)
             .build(),
     );
-    title_row.append(
-        &gtk::Label::builder()
-            .label(i18n::t("macro_experimental_badge"))
-            .css_classes(["badge-warn"])
-            .valign(gtk::Align::Center)
-            .build(),
-    );
+    let header_badge = gtk::Label::builder()
+        .label(i18n::t("macro_experimental_badge"))
+        .css_classes(["badge-warn"])
+        .valign(gtk::Align::Center)
+        .build();
+    title_row.append(&header_badge);
     let title_spacer = gtk::Box::builder().hexpand(true).build();
     let guide_btn_content = adw::ButtonContent::builder()
         .icon_name("os-help-symbolic")
@@ -1051,10 +1090,15 @@ pub fn build_page() -> gtk::Box {
 
     let state = Rc::new(SharedState {
         config: RefCell::new(MacroConfig::default()),
+        actions: RefCell::new(HotkeyActionsConfig::load_from_user_settings()),
+        macro_source: RefCell::new("off".to_string()),
+        remap_enabled: Cell::new(false),
         layer: Cell::new(0),
         rows: RefCell::new(Vec::with_capacity(MACRO_KEYS_PER_LAYER)),
         keycaps: RefCell::new(Vec::with_capacity(MACRO_KEYS_PER_LAYER)),
+        action_btns: RefCell::new(Vec::with_capacity(MACRO_KEYS_PER_LAYER)),
         clear_btns: RefCell::new(Vec::with_capacity(MACRO_KEYS_PER_LAYER)),
+        omen_row: RefCell::new(None),
     });
 
     let refresh_rows: Rc<dyn Fn()> = {
@@ -1062,17 +1106,28 @@ pub fn build_page() -> gtk::Box {
         Rc::new(move || {
             let layer = state.layer.get();
             let config = state.config.borrow();
+            let actions = state.actions.borrow();
+
+            if let Some(omen_row) = state
+                .omen_row
+                .borrow()
+                .as_ref()
+                .and_then(glib::WeakRef::upgrade)
+            {
+                omen_row.set_subtitle(&action_label(&actions.omen, true));
+            }
+
             let rows = state.rows.borrow();
             let keycaps = state.keycaps.borrow();
+            let action_btns = state.action_btns.borrow();
             let clear_btns = state.clear_btns.borrow();
             for (idx, row_w) in rows.iter().enumerate() {
                 let binding = config
                     .layers
                     .get(layer)
                     .and_then(|layer_bindings| layer_bindings.get(idx));
-                let is_custom = binding.is_some_and(|b| !matches!(b, MacroBinding::Default));
+                let (label, is_custom) = slot_title(layer, idx, binding, &actions);
                 if let Some(row) = row_w.upgrade() {
-                    let label = binding.map(|b| binding_label(b, idx)).unwrap_or_default();
                     row.set_title(&label);
                 }
                 if let Some(cap) = keycaps.get(idx).and_then(|w| w.upgrade()) {
@@ -1082,6 +1137,9 @@ pub fn build_page() -> gtk::Box {
                         cap.set_css_classes(&["os-macro-keycap"]);
                     }
                 }
+                if let Some(btn) = action_btns.get(idx).and_then(|w| w.upgrade()) {
+                    btn.set_visible(layer == 0);
+                }
                 if let Some(btn) = clear_btns.get(idx).and_then(|w| w.upgrade()) {
                     btn.set_sensitive(is_custom);
                 }
@@ -1089,11 +1147,63 @@ pub fn build_page() -> gtk::Box {
         })
     };
 
+    // OMEN Key custom action group — available on all HP OMEN laptops regardless of P1-P6 support.
+    let omen_group = adw::PreferencesGroup::builder()
+        .title(i18n::t("macro_omen_key_group"))
+        .build();
+    let omen_row = adw::ActionRow::builder()
+        .title(i18n::t("macro_omen_key_title"))
+        .subtitle(action_label(&state.actions.borrow().omen, true))
+        .use_markup(false)
+        .build();
+    omen_row.add_prefix(&row_icon("os-key-symbolic"));
+    let omen_action_btn = gtk::Button::builder()
+        .label(i18n::t("macro_configure_action"))
+        .valign(gtk::Align::Center)
+        .build();
+    omen_row.add_suffix(&omen_action_btn);
+    omen_group.add(&omen_row);
+    *state.omen_row.borrow_mut() = Some(omen_row.downgrade());
+    page.append(&omen_group);
+
+    {
+        let btn_w = omen_action_btn.downgrade();
+        let state_c = state.clone();
+        let refresh_c = refresh_rows.clone();
+        omen_action_btn.connect_clicked(move |_| {
+            let Some(btn) = btn_w.upgrade() else {
+                return;
+            };
+            open_action_dialog(&btn, ActionTarget::OmenKey, &state_c, &refresh_c);
+        });
+    }
+
     let editor_container = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(16)
         .build();
     editor_container.set_visible(false);
+
+    // Lightweight banner shown only when macro keys are enabled temporarily on an unverified board.
+    let exp_bar = adw::PreferencesGroup::new();
+    let exp_row = adw::ActionRow::builder()
+        .title(i18n::t("macro_source_experimental_badge"))
+        .subtitle(i18n::t("macro_experimental_bar_sub"))
+        .build();
+    exp_row.add_prefix(&row_icon("os-warning-symbolic"));
+    let exp_submit_content = adw::ButtonContent::builder()
+        .icon_name("os-send-symbolic")
+        .label(i18n::t("macro_optin_submit"))
+        .build();
+    let exp_submit_btn = gtk::Button::builder()
+        .child(&exp_submit_content)
+        .css_classes(["suggested-action"])
+        .valign(gtk::Align::Center)
+        .build();
+    exp_row.add_suffix(&exp_submit_btn);
+    exp_bar.add(&exp_row);
+    exp_bar.set_visible(false);
+    editor_container.append(&exp_bar);
 
     let layer_bar = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -1228,6 +1338,11 @@ pub fn build_page() -> gtk::Box {
             .child(&record_content)
             .valign(gtk::Align::Center)
             .build();
+        let action_btn = gtk::Button::builder()
+            .label(i18n::t("macro_configure_action"))
+            .css_classes(["flat"])
+            .valign(gtk::Align::Center)
+            .build();
         let clear_btn = gtk::Button::builder()
             .icon_name("os-clear-symbolic")
             .css_classes(["flat"])
@@ -1241,12 +1356,26 @@ pub fn build_page() -> gtk::Box {
             .valign(gtk::Align::Center)
             .build();
         suffix.append(&record_btn);
+        suffix.append(&action_btn);
         suffix.append(&clear_btn);
         row.add_suffix(&suffix);
         state.rows.borrow_mut().push(row.downgrade());
         state.keycaps.borrow_mut().push(keycap.downgrade());
+        state.action_btns.borrow_mut().push(action_btn.downgrade());
         state.clear_btns.borrow_mut().push(clear_btn.downgrade());
         macro_group.add(&row);
+
+        {
+            let action_w = action_btn.downgrade();
+            let state_c = state.clone();
+            let refresh_c = refresh_rows.clone();
+            action_btn.connect_clicked(move |_| {
+                let Some(btn) = action_w.upgrade() else {
+                    return;
+                };
+                open_action_dialog(&btn, ActionTarget::PKey(key_idx), &state_c, &refresh_c);
+            });
+        }
 
         {
             let record_w = record_btn.downgrade();
@@ -1269,6 +1398,29 @@ pub fn build_page() -> gtk::Box {
                     return;
                 };
                 let layer = state_c.layer.get();
+                if layer == 0 {
+                    let maybe_next = {
+                        let actions = state_c.actions.borrow();
+                        if actions
+                            .action_for_p_index(key_idx)
+                            .is_some_and(HotkeyAction::is_custom_software_action)
+                        {
+                            let mut next = actions.clone();
+                            next.set_action_for_p_index(key_idx, HotkeyAction::Default);
+                            Some(next)
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some(next) = maybe_next {
+                        if let Err(e) = next.save_to_user_settings() {
+                            let msg = format!("{}: {}", i18n::t("macro_save_failed"), e);
+                            toast(&btn, &msg);
+                            return;
+                        }
+                        *state_c.actions.borrow_mut() = next;
+                    }
+                }
                 let candidate = {
                     let mut config = state_c.config.borrow_mut();
                     let Some(slot) = config
@@ -1379,6 +1531,22 @@ pub fn build_page() -> gtk::Box {
         .description(i18n::t("macro_optin_sub"))
         .build();
 
+    let macro_hw_row = adw::SwitchRow::builder()
+        .title(i18n::t("macro_hw_toggle_title"))
+        .subtitle(i18n::t("macro_hw_toggle_sub"))
+        .visible(false)
+        .build();
+    macro_hw_row.add_prefix(&row_icon("os-keyboard-symbolic"));
+    optin_group.add(&macro_hw_row);
+
+    let macro_remap_row = adw::SwitchRow::builder()
+        .title(i18n::t("macro_remap_toggle_title"))
+        .subtitle(i18n::t("macro_remap_toggle_sub"))
+        .visible(false)
+        .build();
+    macro_remap_row.add_prefix(&row_icon("os-warning-symbolic"));
+    optin_group.add(&macro_remap_row);
+
     let optin_row = adw::ActionRow::builder()
         .title(i18n::t("macro_optin_title"))
         .build();
@@ -1426,6 +1594,33 @@ pub fn build_page() -> gtk::Box {
         .hexpand(true)
         .build();
     cmd_box.append(&cmd_label);
+
+    let legacy_expander = adw::ExpanderRow::builder()
+        .title(i18n::t("macro_optin_legacy_title"))
+        .expanded(false)
+        .visible(false)
+        .build();
+    legacy_expander.add_prefix(&row_icon("os-terminal-symbolic"));
+    let legacy_row = adw::ActionRow::builder()
+        .title(MACRO_OPTIN_CMD)
+        .use_markup(false)
+        .css_classes(["os-mono"])
+        .build();
+    let legacy_copy_btn = gtk::Button::builder()
+        .icon_name("os-copy-symbolic")
+        .tooltip_text(i18n::t("macro_optin_copy"))
+        .valign(gtk::Align::Center)
+        .build();
+    legacy_row.add_suffix(&legacy_copy_btn);
+    legacy_expander.add_row(&legacy_row);
+    optin_group.add(&legacy_expander);
+
+    legacy_copy_btn.connect_clicked(move |button| {
+        if let Some(display) = gdk::Display::default() {
+            display.clipboard().set_text(MACRO_OPTIN_CMD);
+            toast(button, i18n::t("macro_optin_copied"));
+        }
+    });
 
     unsupported_container.append(&optin_group);
     unsupported_container.append(&cmd_box);
@@ -1502,14 +1697,39 @@ pub fn build_page() -> gtk::Box {
         })
     };
 
-    {
-        let submit_w = submit_btn.downgrade();
+    let apply_source_ui = {
+        let header_badge_w = header_badge.downgrade();
+        let exp_bar_w = exp_bar.downgrade();
+        let state_c = state.clone();
+        Rc::new(move |source: &str, remap: bool| {
+            *state_c.macro_source.borrow_mut() = source.to_string();
+            state_c.remap_enabled.set(remap);
+            if let Some(badge) = header_badge_w.upgrade() {
+                match source {
+                    "verified" => {
+                        badge.set_label(i18n::t("macro_source_verified_badge"));
+                        badge.set_css_classes(&["badge-ok"]);
+                    }
+                    "experimental" => {
+                        badge.set_label(i18n::t("macro_source_experimental_badge"));
+                        badge.set_css_classes(&["badge-warn"]);
+                    }
+                    _ => {
+                        badge.set_label(i18n::t("macro_experimental_badge"));
+                        badge.set_css_classes(&["badge-neutral"]);
+                    }
+                }
+            }
+            if let Some(bar) = exp_bar_w.upgrade() {
+                bar.set_visible(source == "experimental");
+            }
+        })
+    };
+
+    let open_report: Rc<dyn Fn(&gtk::Button)> = {
         let support_c = support_state.clone();
         let state_c = state.clone();
-        submit_btn.connect_clicked(move |_| {
-            let Some(btn) = submit_w.upgrade() else {
-                return;
-            };
+        Rc::new(move |btn: &gtk::Button| {
             let snap = hardware_snapshot();
             let present = i18n::t("macro_detect_present");
             let missing = i18n::t("macro_detect_missing");
@@ -1523,6 +1743,8 @@ pub fn build_page() -> gtk::Box {
                 .flatten()
                 .filter(|binding| !matches!(binding, MacroBinding::Default))
                 .count();
+            let source = state_c.macro_source.borrow().clone();
+            let remap = state_c.remap_enabled.get() || hwdb_has_board_remap(&snap.board_name);
             let (title, body) = crate::debug_center::build_macro_hardware_report(
                 &snap.board_name,
                 &snap.product_name,
@@ -1531,46 +1753,176 @@ pub fn build_page() -> gtk::Box {
                 table_label,
                 hwdb_label,
                 binding_count,
+                &source,
+                remap,
             );
             if crate::debug_center::launch_github_issue(&title, &body) {
-                toast(&btn, i18n::t("macro_optin_report_opened"));
+                toast(btn, i18n::t("macro_optin_report_opened"));
+            }
+        })
+    };
+
+    {
+        let submit_w = submit_btn.downgrade();
+        let report_c = open_report.clone();
+        submit_btn.connect_clicked(move |_| {
+            if let Some(btn) = submit_w.upgrade() {
+                report_c(&btn);
             }
         });
     }
 
     {
+        let exp_submit_w = exp_submit_btn.downgrade();
+        let report_c = open_report.clone();
+        exp_submit_btn.connect_clicked(move |_| {
+            if let Some(btn) = exp_submit_w.upgrade() {
+                report_c(&btn);
+            }
+        });
+    }
+
+    let suppress_hw_toggle = Rc::new(Cell::new(true));
+    {
+        let suppress_cb = suppress_hw_toggle.clone();
+        let remap_w = macro_remap_row.downgrade();
+        let editor_w = editor_container.downgrade();
+        let unsupported_w = unsupported_container.downgrade();
+        let models_exp_w = models_expander.downgrade();
+        let support_c = support_state.clone();
+        let apply_src_c = apply_source_ui.clone();
+        let load_c = load_config.clone();
+        macro_hw_row.connect_active_notify(move |row| {
+            if suppress_cb.get() || !row.is_active() {
+                return;
+            }
+            let remap = remap_w.upgrade().is_some_and(|r| r.is_active());
+            row.set_sensitive(false);
+            let row_w = row.downgrade();
+            let suppress_done = suppress_cb.clone();
+            let editor_w2 = editor_w.clone();
+            let unsupported_w2 = unsupported_w.clone();
+            let models_exp_w2 = models_exp_w.clone();
+            let support_c2 = support_c.clone();
+            let apply_src_c2 = apply_src_c.clone();
+            let load_c2 = load_c.clone();
+            glib::spawn_future_local(async move {
+                let res = crate::settings_backup_ui::on_runtime(async move {
+                    crate::daemon_client::set_macro_enabled(true, remap).await
+                })
+                .await;
+                match res {
+                    Ok(()) => {
+                        let source = crate::settings_backup_ui::on_runtime(async {
+                            Ok::<String, String>(crate::daemon_client::get_macro_source().await)
+                        })
+                        .await
+                        .unwrap_or_else(|_| "experimental".to_string());
+                        support_c2.set(true);
+                        apply_src_c2(&source, remap);
+                        if let Some(exp) = models_exp_w2.upgrade() {
+                            exp.set_expanded(false);
+                        }
+                        if let Some(editor) = editor_w2.upgrade() {
+                            editor.set_visible(true);
+                        }
+                        if let Some(unsupported) = unsupported_w2.upgrade() {
+                            unsupported.set_visible(false);
+                        }
+                        load_c2();
+                        if let Some(row) = row_w.upgrade() {
+                            row.set_sensitive(true);
+                            toast(&row, i18n::t("macro_hw_toggle_enabled_toast"));
+                        }
+                    }
+                    Err(e) => {
+                        if let Some(row) = row_w.upgrade() {
+                            suppress_done.set(true);
+                            row.set_active(false);
+                            suppress_done.set(false);
+                            row.set_sensitive(true);
+                            let msg = format!("{}: {}", i18n::t("macro_hw_toggle_failed"), e);
+                            toast(&row, &msg);
+                        }
+                    }
+                }
+            });
+        });
+    }
+
+    let refresh_support: Rc<dyn Fn(bool)> = {
         let recheck_w = recheck_btn.downgrade();
         let editor_w = editor_container.downgrade();
         let unsupported_w = unsupported_container.downgrade();
         let models_exp_w = models_expander.downgrade();
+        let hw_row_w = macro_hw_row.downgrade();
+        let remap_row_w = macro_remap_row.downgrade();
+        let copy_btn_w = copy_btn.downgrade();
+        let cmd_box_w = cmd_box.downgrade();
+        let legacy_exp_w = legacy_expander.downgrade();
+        let suppress_c = suppress_hw_toggle.clone();
         let update_detect_c = update_detect_rows.clone();
+        let apply_src_c = apply_source_ui.clone();
         let live_badge_w = live_badge.downgrade();
         let support_c = support_state.clone();
         let live_started_c = live_started.clone();
         let load_c = load_config.clone();
-        recheck_btn.connect_clicked(move |button| {
-            button.set_sensitive(false);
-            let btn_w = recheck_w.clone();
+        Rc::new(move |from_recheck: bool| {
+            let recheck_w = recheck_w.clone();
             let editor_w = editor_w.clone();
             let unsupported_w = unsupported_w.clone();
             let models_exp_w = models_exp_w.clone();
+            let hw_row_w = hw_row_w.clone();
+            let remap_row_w = remap_row_w.clone();
+            let copy_btn_w = copy_btn_w.clone();
+            let cmd_box_w = cmd_box_w.clone();
+            let legacy_exp_w = legacy_exp_w.clone();
+            let suppress_c = suppress_c.clone();
             let update_detect_c = update_detect_c.clone();
+            let apply_src_c = apply_src_c.clone();
             let live_badge_w = live_badge_w.clone();
             let support_c = support_c.clone();
             let live_started_c = live_started_c.clone();
             let load_c = load_c.clone();
             glib::spawn_future_local(async move {
-                let supported = crate::settings_backup_ui::on_runtime(async {
-                    Ok::<bool, String>(crate::daemon_client::get_macro_supported().await)
-                })
-                .await
-                .unwrap_or(false);
-                support_c.set(supported);
+                let (supported, toggle_avail, source) =
+                    crate::settings_backup_ui::on_runtime(async {
+                        let sup = crate::daemon_client::get_macro_supported().await;
+                        let avail = crate::daemon_client::get_macro_toggle_available().await;
+                        let src = crate::daemon_client::get_macro_source().await;
+                        Ok::<(bool, bool, String), String>((sup, avail, src))
+                    })
+                    .await
+                    .unwrap_or((false, false, "off".to_string()));
                 let snap = hardware_snapshot();
+                let remap = hwdb_has_board_remap(&snap.board_name);
+                support_c.set(supported);
+                apply_src_c(&source, remap);
                 update_detect_c(&snap);
+
+                if let Some(hw_row) = hw_row_w.upgrade() {
+                    suppress_c.set(true);
+                    hw_row.set_active(supported);
+                    hw_row.set_visible(toggle_avail && !supported);
+                    suppress_c.set(false);
+                }
+                if let Some(remap_row) = remap_row_w.upgrade() {
+                    remap_row.set_visible(toggle_avail && !supported);
+                    remap_row.set_active(remap);
+                }
+                if let Some(copy) = copy_btn_w.upgrade() {
+                    copy.set_visible(!toggle_avail);
+                }
+                if let Some(box_w) = cmd_box_w.upgrade() {
+                    box_w.set_visible(!toggle_avail);
+                }
+                if let Some(legacy) = legacy_exp_w.upgrade() {
+                    legacy.set_visible(toggle_avail);
+                }
                 if let Some(exp) = models_exp_w.upgrade() {
                     exp.set_expanded(!supported);
                 }
+
                 if supported {
                     if let Some(editor) = editor_w.upgrade() {
                         editor.set_visible(true);
@@ -1579,9 +1931,11 @@ pub fn build_page() -> gtk::Box {
                         unsupported.set_visible(false);
                     }
                     load_c();
-                    if let Some(btn) = btn_w.upgrade() {
-                        btn.set_sensitive(true);
-                        toast(&btn, i18n::t("macro_detect_ok_toast"));
+                    if from_recheck {
+                        if let Some(btn) = recheck_w.upgrade() {
+                            btn.set_sensitive(true);
+                            toast(&btn, i18n::t("macro_detect_ok_toast"));
+                        }
                     }
                 } else {
                     if let Some(editor) = editor_w.upgrade() {
@@ -1593,59 +1947,304 @@ pub fn build_page() -> gtk::Box {
                     if !live_started_c.replace(true) {
                         start_live_listener(live_badge_w.clone());
                     }
-                    if let Some(btn) = btn_w.upgrade() {
-                        btn.set_sensitive(true);
-                        toast(&btn, i18n::t("macro_detect_still_unsupported"));
+                    if from_recheck {
+                        if let Some(btn) = recheck_w.upgrade() {
+                            btn.set_sensitive(true);
+                            toast(&btn, i18n::t("macro_detect_still_unsupported"));
+                        }
                     }
                 }
             });
+        })
+    };
+
+    {
+        let refresh_c = refresh_support.clone();
+        recheck_btn.connect_clicked(move |button| {
+            button.set_sensitive(false);
+            refresh_c(true);
+        });
+    }
+
+    refresh_support(false);
+
+    page
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ActionTarget {
+    OmenKey,
+    PKey(usize),
+}
+
+impl ActionTarget {
+    fn label(self) -> String {
+        match self {
+            Self::OmenKey => i18n::t("macro_omen_key_title").to_string(),
+            Self::PKey(idx) => format!("P{}", idx + 1),
+        }
+    }
+
+    fn is_omen(self) -> bool {
+        matches!(self, Self::OmenKey)
+    }
+}
+
+fn open_action_dialog(
+    anchor: &impl IsA<gtk::Widget>,
+    target: ActionTarget,
+    state: &Rc<SharedState>,
+    refresh: &Rc<dyn Fn()>,
+) {
+    let parent = anchor.root().and_then(|r| r.downcast::<gtk::Window>().ok());
+    let title = i18n::t("macro_action_dialog_title").replace("{key}", &target.label());
+
+    let dialog = gtk::Window::builder()
+        .title(&title)
+        .modal(true)
+        .default_width(480)
+        .resizable(false)
+        .build();
+    if let Some(parent_win) = parent.as_ref() {
+        dialog.set_transient_for(Some(parent_win));
+    }
+
+    let current = {
+        let actions = state.actions.borrow();
+        match target {
+            ActionTarget::OmenKey => actions.omen.clone(),
+            ActionTarget::PKey(idx) => actions.action_for_p_index(idx).cloned().unwrap_or_default(),
+        }
+    };
+
+    let toolbar = adw::ToolbarView::new();
+    toolbar.add_top_bar(&adw::HeaderBar::new());
+
+    let body = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(12)
+        .margin_top(16)
+        .margin_bottom(16)
+        .margin_start(16)
+        .margin_end(16)
+        .build();
+
+    let group = adw::PreferencesGroup::new();
+    let default_option = if target.is_omen() {
+        i18n::t("macro_action_default_omen")
+    } else {
+        i18n::t("macro_action_default_pkey")
+    };
+    let options = gtk::StringList::new(&[
+        default_option,
+        i18n::t("macro_action_open_gui"),
+        i18n::t("macro_action_toggle_overlay"),
+        i18n::t("macro_action_cycle_power"),
+        i18n::t("macro_action_run_command"),
+        i18n::t("macro_action_disabled"),
+    ]);
+    let initial_selected: u32 = match &current {
+        HotkeyAction::Default => 0,
+        HotkeyAction::OpenGui => 1,
+        HotkeyAction::ToggleOverlay => 2,
+        HotkeyAction::CyclePowerProfile => 3,
+        HotkeyAction::RunCommand { .. } => 4,
+        HotkeyAction::Disabled => 5,
+    };
+
+    let type_row = adw::ComboRow::builder()
+        .title(i18n::t("macro_action_type_title"))
+        .model(&options)
+        .selected(initial_selected)
+        .build();
+    group.add(&type_row);
+
+    let cmd_row = adw::EntryRow::builder()
+        .title(i18n::t("macro_action_cmd_title"))
+        .visible(initial_selected == 4)
+        .build();
+    if let HotkeyAction::RunCommand { command } = &current {
+        cmd_row.set_text(command);
+    }
+    group.add(&cmd_row);
+    body.append(&group);
+
+    let hint_text = if target.is_omen() {
+        i18n::t("macro_action_cmd_hint").to_string()
+    } else {
+        format!(
+            "{}\n{}",
+            i18n::t("macro_action_cmd_hint"),
+            i18n::t("macro_action_pkey_hint")
+        )
+    };
+    let hint_lbl = gtk::Label::builder()
+        .label(&hint_text)
+        .wrap(true)
+        .xalign(0.0)
+        .css_classes(["dim-label", "caption"])
+        .build();
+    body.append(&hint_lbl);
+
+    let err_lbl = gtk::Label::builder()
+        .wrap(true)
+        .xalign(0.0)
+        .visible(false)
+        .css_classes(["error"])
+        .build();
+    body.append(&err_lbl);
+
+    let btn_box = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk::Align::End)
+        .margin_top(4)
+        .build();
+    let cancel_btn = gtk::Button::builder()
+        .label(i18n::t("macro_cancel"))
+        .build();
+    let save_btn = gtk::Button::builder()
+        .label(i18n::t("macro_save"))
+        .css_classes(["suggested-action"])
+        .build();
+    btn_box.append(&cancel_btn);
+    btn_box.append(&save_btn);
+    body.append(&btn_box);
+    toolbar.set_content(Some(&body));
+    dialog.set_child(Some(&toolbar));
+
+    {
+        let cmd_w = cmd_row.downgrade();
+        let err_w = err_lbl.downgrade();
+        type_row.connect_selected_notify(move |combo| {
+            if let Some(cmd) = cmd_w.upgrade() {
+                cmd.set_visible(combo.selected() == 4);
+            }
+            if let Some(err) = err_w.upgrade() {
+                err.set_visible(false);
+            }
         });
     }
 
     {
-        let editor_w = editor_container.downgrade();
-        let unsupported_w = unsupported_container.downgrade();
-        let models_exp_w = models_expander.downgrade();
-        let update_detect_c = update_detect_rows.clone();
-        let live_badge_w = live_badge.downgrade();
-        let support_c = support_state.clone();
-        let live_started_c = live_started.clone();
-        let load_c = load_config.clone();
-        glib::spawn_future_local(async move {
-            let supported = crate::settings_backup_ui::on_runtime(async {
-                Ok::<bool, String>(crate::daemon_client::get_macro_supported().await)
-            })
-            .await
-            .unwrap_or(false);
-            support_c.set(supported);
-            if let Some(exp) = models_exp_w.upgrade() {
-                exp.set_expanded(!supported);
+        let dialog_w = dialog.downgrade();
+        cancel_btn.connect_clicked(move |_| {
+            if let Some(d) = dialog_w.upgrade() {
+                d.close();
             }
-            if supported {
-                if let Some(editor) = editor_w.upgrade() {
-                    editor.set_visible(true);
+        });
+    }
+
+    {
+        let dialog_w = dialog.downgrade();
+        let type_w = type_row.downgrade();
+        let cmd_w = cmd_row.downgrade();
+        let err_w = err_lbl.downgrade();
+        let anchor_w = anchor.downgrade();
+        let state_c = state.clone();
+        let refresh_c = refresh.clone();
+        save_btn.connect_clicked(move |_| {
+            let Some(combo) = type_w.upgrade() else {
+                return;
+            };
+            let new_action = match combo.selected() {
+                0 => HotkeyAction::Default,
+                1 => HotkeyAction::OpenGui,
+                2 => HotkeyAction::ToggleOverlay,
+                3 => HotkeyAction::CyclePowerProfile,
+                4 => {
+                    let cmd = cmd_w
+                        .upgrade()
+                        .map(|e| e.text().to_string())
+                        .unwrap_or_default();
+                    HotkeyAction::RunCommand {
+                        command: cmd.trim().to_string(),
+                    }
                 }
-                if let Some(unsupported) = unsupported_w.upgrade() {
-                    unsupported.set_visible(false);
+                _ => HotkeyAction::Disabled,
+            };
+
+            if let Err(e) = new_action.validate() {
+                if let Some(err) = err_w.upgrade() {
+                    err.set_label(&e);
+                    err.set_visible(true);
                 }
-                load_c();
+                return;
+            }
+
+            {
+                let candidate = {
+                    let actions = state_c.actions.borrow();
+                    let mut candidate = actions.clone();
+                    match target {
+                        ActionTarget::OmenKey => candidate.omen = new_action.clone(),
+                        ActionTarget::PKey(idx) => {
+                            candidate.set_action_for_p_index(idx, new_action.clone());
+                        }
+                    }
+                    candidate
+                };
+                if let Err(e) = candidate.save_to_user_settings() {
+                    if let Some(err) = err_w.upgrade() {
+                        err.set_label(&format!("{}: {}", i18n::t("macro_action_save_failed"), e));
+                        err.set_visible(true);
+                    }
+                    return;
+                }
+                *state_c.actions.borrow_mut() = candidate;
+            }
+
+            let maybe_reset_hw = match target {
+                ActionTarget::PKey(idx) if new_action.is_custom_software_action() => {
+                    let mut cfg = state_c.config.borrow_mut();
+                    let needs_reset = cfg
+                        .layers
+                        .first()
+                        .and_then(|l| l.get(idx))
+                        .is_some_and(|b| !matches!(b, MacroBinding::Default));
+                    if needs_reset {
+                        if let Some(slot) = cfg.layers.first_mut().and_then(|l| l.get_mut(idx)) {
+                            *slot = MacroBinding::Default;
+                        }
+                        Some(cfg.clone())
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            };
+
+            refresh_c();
+
+            if let Some(candidate) = maybe_reset_hw {
+                let anchor_w2 = anchor_w.clone();
+                let dialog_w2 = dialog_w.clone();
+                glib::spawn_future_local(async move {
+                    let _ = crate::settings_backup_ui::on_runtime(async move {
+                        crate::daemon_client::set_macro_config(&candidate).await
+                    })
+                    .await;
+                    if let Some(anchor) = anchor_w2.upgrade() {
+                        let msg = i18n::t("macro_action_saved").replace("{key}", &target.label());
+                        toast(&anchor, &msg);
+                    }
+                    if let Some(d) = dialog_w2.upgrade() {
+                        d.close();
+                    }
+                });
             } else {
-                if let Some(editor) = editor_w.upgrade() {
-                    editor.set_visible(false);
+                if let Some(anchor) = anchor_w.upgrade() {
+                    let msg = i18n::t("macro_action_saved").replace("{key}", &target.label());
+                    toast(&anchor, &msg);
                 }
-                if let Some(unsupported) = unsupported_w.upgrade() {
-                    unsupported.set_visible(true);
-                }
-                let snap = hardware_snapshot();
-                update_detect_c(&snap);
-                if !live_started_c.replace(true) {
-                    start_live_listener(live_badge_w.clone());
+                if let Some(d) = dialog_w.upgrade() {
+                    d.close();
                 }
             }
         });
     }
 
-    page
+    dialog.present();
 }
 
 fn open_recorder(
@@ -2169,6 +2768,18 @@ fn open_recorder(
                 .await;
                 match res {
                     Ok(()) => {
+                        if layer == 0 {
+                            let mut actions = state_c2.actions.borrow_mut();
+                            if actions
+                                .action_for_p_index(key_idx)
+                                .is_some_and(HotkeyAction::is_custom_software_action)
+                            {
+                                actions.set_action_for_p_index(key_idx, HotkeyAction::Default);
+                                let _ = actions.save_to_user_settings();
+                            }
+                            drop(actions);
+                            refresh_c2();
+                        }
                         if let Some(anchor) = anchor_w2.upgrade() {
                             let msg = i18n::t("macro_saved")
                                 .replace("{key}", &format!("P{}", key_idx + 1));
@@ -2497,7 +3108,7 @@ mod tests {
     }
 
     #[test]
-    fn classify_hardware_matches_verified_priority_and_not_applicable_models() {
+    fn classify_hardware_matches_verified_omen_and_victus_models() {
         assert_eq!(
             classify_hardware("88F7", "OMEN by HP Laptop 17-ck0xxx"),
             HardwareMatchTier::Verified
@@ -2508,51 +3119,27 @@ mod tests {
         );
         assert_eq!(
             classify_hardware("8A17", "OMEN by HP Laptop 17-ck1xxx"),
-            HardwareMatchTier::PriorityTier1
-        );
-        assert_eq!(
-            classify_hardware("8999", "OMEN by HP Laptop 17-ck0010nr"),
-            HardwareMatchTier::PriorityTier1
+            HardwareMatchTier::OmenSeries
         );
         assert_eq!(
             classify_hardware("8BB1", "OMEN by HP Laptop 17-cm2010nr"),
-            HardwareMatchTier::PriorityTier1
-        );
-        assert_eq!(
-            classify_hardware("8BB2", "OMEN by HP Laptop 17t-cm200"),
-            HardwareMatchTier::PriorityTier1
+            HardwareMatchTier::OmenSeries
         );
         assert_eq!(
             classify_hardware("8603", "OMEN by HP Laptop 17-cb0020nr"),
-            HardwareMatchTier::PriorityTier2
-        );
-        assert_eq!(
-            classify_hardware("8B00", "OMEN by HP Laptop 17-ck2039TX"),
-            HardwareMatchTier::PriorityTier2
-        );
-        assert_eq!(
-            classify_hardware("85F0", "OMEN X 2S Laptop 15-dg0xxx"),
-            HardwareMatchTier::PriorityTier2
-        );
-        assert_eq!(
-            classify_hardware("838F", "OMEN by HP Laptop 17-an012dx"),
-            HardwareMatchTier::PriorityTier2
-        );
-        assert_eq!(
-            classify_hardware("8C01", "OMEN by HP Gaming Laptop 17-db0xxx"),
-            HardwareMatchTier::NotApplicable
-        );
-        assert_eq!(
-            classify_hardware("8A25", "Victus by HP Gaming Laptop 16-d1xxx"),
-            HardwareMatchTier::NotApplicable
-        );
-        assert_eq!(
-            classify_hardware("8001", "HP OMEN Notebook 15-5110nr"),
-            HardwareMatchTier::NotApplicable
+            HardwareMatchTier::OmenSeries
         );
         assert_eq!(
             classify_hardware("8990", "OMEN by HP Gaming Laptop 16-k0xxx"),
-            HardwareMatchTier::Unknown
+            HardwareMatchTier::OmenSeries
+        );
+        assert_eq!(
+            classify_hardware("8A25", "Victus by HP Gaming Laptop 16-d1xxx"),
+            HardwareMatchTier::VictusOrOther
+        );
+        assert_eq!(
+            classify_hardware("9999", "Unknown Laptop"),
+            HardwareMatchTier::VictusOrOther
         );
     }
 

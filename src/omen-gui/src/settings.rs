@@ -577,6 +577,151 @@ fn build_general_page(
     zone_override_row.add_prefix(&make_row_icon("os-lighting-symbolic"));
     hw_group.add(&zone_override_row);
 
+    // ── Macro keys hardware toggle (runtime experimental opt-in) ──
+    let macro_hw_row = adw::SwitchRow::builder()
+        .title(i18n::t("macro_hw_toggle_title"))
+        .subtitle(i18n::t("macro_hw_toggle_sub"))
+        .build();
+    macro_hw_row.add_prefix(&make_row_icon("os-keyboard-symbolic"));
+    macro_hw_row.set_sensitive(false);
+    hw_group.add(&macro_hw_row);
+
+    let macro_remap_row = adw::SwitchRow::builder()
+        .title(i18n::t("macro_remap_toggle_title"))
+        .subtitle(i18n::t("macro_remap_toggle_sub"))
+        .build();
+    macro_remap_row.add_prefix(&make_row_icon("os-keyboard-symbolic"));
+    macro_remap_row.set_sensitive(false);
+    macro_remap_row.set_visible(false);
+    hw_group.add(&macro_remap_row);
+
+    {
+        let hw_row = macro_hw_row.clone();
+        let remap_row = macro_remap_row.clone();
+        let win_w = window.downgrade();
+        let syncing = Rc::new(std::cell::Cell::new(false));
+        let syncing_init = syncing.clone();
+        glib::spawn_future_local(async move {
+            let toggle_avail = crate::daemon_client::get_macro_toggle_available().await;
+            let supported = crate::daemon_client::get_macro_supported().await;
+            let source = crate::daemon_client::get_macro_source().await;
+            let board = std::fs::read_to_string("/sys/class/dmi/id/board_name")
+                .map(|v| v.trim().to_string())
+                .unwrap_or_default();
+            let remap_present = !board.is_empty()
+                && std::fs::read_to_string("/etc/udev/hwdb.d/90-hp-keyboard-fixes.hwdb")
+                    .map(|c| c.contains(&format!(":rn{board}:")))
+                    .unwrap_or(false);
+
+            syncing_init.set(true);
+            let is_on = source != "off";
+            let verified = source == "verified";
+            if !toggle_avail {
+                hw_row.set_active(is_on);
+                hw_row.set_sensitive(false);
+                if !supported {
+                    hw_row.set_subtitle(i18n::t("macro_hw_toggle_need_driver"));
+                } else {
+                    hw_row.set_subtitle(i18n::t("macro_hw_toggle_sub"));
+                }
+            } else {
+                hw_row.set_sensitive(true);
+                hw_row.set_subtitle(i18n::t("macro_hw_toggle_sub"));
+                hw_row.set_active(is_on);
+            }
+            remap_row.set_active(remap_present);
+            let remap_usable = !verified && is_on;
+            remap_row.set_visible(remap_usable);
+            remap_row.set_sensitive(remap_usable);
+            syncing_init.set(false);
+        });
+
+        let syncing_click = syncing.clone();
+        let win_click = win_w.clone();
+        let remap_for_hw = macro_remap_row.clone();
+        macro_hw_row.connect_active_notify(move |row| {
+            if syncing_click.get() {
+                return;
+            }
+            let want = row.is_active();
+            let remap = remap_for_hw.is_active();
+            let row_c = row.clone();
+            let remap_c = remap_for_hw.clone();
+            let win_c = win_click.clone();
+            let syncing_done = syncing_click.clone();
+            glib::spawn_future_local(async move {
+                let res = crate::settings_backup_ui::on_runtime(async move {
+                    crate::daemon_client::set_macro_enabled(want, want && remap).await?;
+                    Ok::<String, String>(crate::daemon_client::get_macro_source().await)
+                })
+                .await;
+                match res {
+                    Ok(source) => {
+                        let key = if want {
+                            "macro_hw_toggle_enabled_toast"
+                        } else {
+                            "macro_hw_toggle_disabled_toast"
+                        };
+                        if let Some(win) = win_c.upgrade() {
+                            crate::toast::show(&win, i18n::t(key));
+                        }
+                        let remap_usable = want && source != "verified";
+                        remap_c.set_visible(remap_usable);
+                        remap_c.set_sensitive(remap_usable);
+                        if !want && remap_c.is_active() {
+                            syncing_done.set(true);
+                            remap_c.set_active(false);
+                            syncing_done.set(false);
+                        }
+                    }
+                    Err(_) => {
+                        syncing_done.set(true);
+                        row_c.set_active(!want);
+                        syncing_done.set(false);
+                        if let Some(win) = win_c.upgrade() {
+                            crate::toast::show(&win, i18n::t("macro_hw_toggle_failed"));
+                        }
+                    }
+                }
+            });
+        });
+
+        let syncing_remap = syncing.clone();
+        let win_remap = win_w.clone();
+        let hw_for_remap = macro_hw_row.clone();
+        macro_remap_row.connect_active_notify(move |row| {
+            if syncing_remap.get() {
+                return;
+            }
+            let want = row.is_active();
+            let enabled = hw_for_remap.is_active();
+            let row_c = row.clone();
+            let win_c = win_remap.clone();
+            let syncing_done = syncing_remap.clone();
+            glib::spawn_future_local(async move {
+                let res = crate::settings_backup_ui::on_runtime(async move {
+                    crate::daemon_client::set_macro_enabled(enabled, enabled && want).await
+                })
+                .await;
+                match res {
+                    Ok(()) => {
+                        if let Some(win) = win_c.upgrade() {
+                            crate::toast::show(&win, i18n::t("macro_remap_updated_toast"));
+                        }
+                    }
+                    Err(_) => {
+                        syncing_done.set(true);
+                        row_c.set_active(!want);
+                        syncing_done.set(false);
+                        if let Some(win) = win_c.upgrade() {
+                            crate::toast::show(&win, i18n::t("macro_hw_toggle_failed"));
+                        }
+                    }
+                }
+            });
+        });
+    }
+
     page.append(&hw_group);
 
     // ── 4. Daemon & Service ───────────────────────────────────

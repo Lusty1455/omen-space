@@ -655,6 +655,41 @@ pub async fn get_macro_supported() -> bool {
     matches!(proxy.get_macro_supported().await, Ok(true))
 }
 
+/// Whether the daemon exposes the runtime experimental macro toggle.
+pub async fn get_macro_toggle_available() -> bool {
+    let Ok(conn) = get_conn().await else {
+        return false;
+    };
+    let Ok(proxy) = PlatformProxy::new(&conn).await else {
+        return false;
+    };
+    matches!(proxy.get_macro_toggle_available().await, Ok(true))
+}
+
+/// Current macro activation source: `"verified"`, `"experimental"`, or `"off"`.
+pub async fn get_macro_source() -> String {
+    let Ok(conn) = get_conn().await else {
+        return "off".to_string();
+    };
+    let Ok(proxy) = PlatformProxy::new(&conn).await else {
+        return "off".to_string();
+    };
+    match proxy.get_macro_source().await {
+        Ok(source) if !source.trim().is_empty() => source,
+        _ => "off".to_string(),
+    }
+}
+
+/// Enables or disables the experimental macro key runtime path.
+pub async fn set_macro_enabled(enabled: bool, remap_kp_to_fkeys: bool) -> Result<(), String> {
+    let conn = get_conn().await.map_err(|e| e.to_string())?;
+    let proxy = PlatformProxy::new(&conn).await.map_err(|e| e.to_string())?;
+    proxy
+        .set_macro_enabled(enabled, remap_kp_to_fkeys)
+        .await
+        .map_err(settings_error_text)
+}
+
 pub async fn get_macro_config() -> Result<omen_types::macro_keys::MacroConfig, String> {
     let conn = get_conn().await.map_err(|e| e.to_string())?;
     let proxy = PlatformProxy::new(&conn).await.map_err(|e| e.to_string())?;

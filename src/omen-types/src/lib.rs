@@ -2,10 +2,76 @@ use serde::{Deserialize, Serialize};
 use zbus::proxy;
 
 pub mod hotkey;
+pub mod hotkey_actions;
 pub mod i18n;
 pub mod macro_keys;
 pub mod package;
 pub mod settings_backup;
+
+static ATOMIC_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Write `content` to `path` atomically with mode `0600` (on Unix).
+///
+/// A sibling temp file is opened exclusively (`create_new`, no pre-delete so
+/// there is no TOCTOU window), fsynced, and renamed over `path`. The temp name
+/// is `<file_name>.tmp.<pid>.<seq>` (never `with_extension`, which would corrupt
+/// extensionless or non-`.json` paths). Any temp file created is removed on error.
+pub fn write_atomic_private(path: &std::path::Path, content: &[u8]) -> std::io::Result<()> {
+    use std::fs::{self, OpenOptions};
+    use std::io::Write;
+    use std::sync::atomic::Ordering;
+
+    if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
+        fs::create_dir_all(dir)?;
+    }
+    let file_name = path.file_name().ok_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            format!("path has no file name: {}", path.display()),
+        )
+    })?;
+    let parent = path.parent().unwrap_or(std::path::Path::new(""));
+    let pid = std::process::id();
+    let mut last_exists: Option<std::io::Error> = None;
+    for _ in 0..64 {
+        let seq = ATOMIC_TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+        let mut tmp_name = file_name.to_os_string();
+        tmp_name.push(format!(".tmp.{pid}.{seq}"));
+        let tmp = parent.join(tmp_name);
+        let mut opts = OpenOptions::new();
+        opts.write(true).create_new(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            opts.mode(0o600);
+        }
+        match opts.open(&tmp) {
+            Ok(mut file) => {
+                let write_res = file.write_all(content).and_then(|()| file.sync_all());
+                drop(file);
+                if let Err(e) = write_res {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                if let Err(e) = fs::rename(&tmp, path) {
+                    let _ = fs::remove_file(&tmp);
+                    return Err(e);
+                }
+                return Ok(());
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                last_exists = Some(e);
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    Err(last_exists.unwrap_or_else(|| {
+        std::io::Error::new(
+            std::io::ErrorKind::AlreadyExists,
+            format!("could not allocate temp file for {}", path.display()),
+        )
+    }))
+}
 
 /// Sampling availability is distinct from PCI runtime power state.
 #[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -634,6 +700,12 @@ pub trait Platform {
     async fn apply_app_update(&self) -> zbus::Result<String>;
     async fn toggle_overlay(&self) -> zbus::Result<String>;
     async fn get_macro_supported(&self) -> zbus::Result<bool>;
+    /// Whether the hp-wmi runtime macro enable toggle sysfs node exists.
+    async fn get_macro_toggle_available(&self) -> zbus::Result<bool>;
+    /// Macro key enablement source: `"off"`, `"verified"` or `"experimental"`.
+    async fn get_macro_source(&self) -> zbus::Result<String>;
+    /// Toggle hardware macro keys at runtime and optionally remap KP1-KP6 to F13-F18.
+    async fn set_macro_enabled(&self, enabled: bool, remap_kp_to_fkeys: bool) -> zbus::Result<()>;
     async fn get_macro_config(&self) -> zbus::Result<String>;
     async fn set_macro_config(&self, config_json: &str) -> zbus::Result<()>;
     async fn reset_macro_config(&self) -> zbus::Result<()>;

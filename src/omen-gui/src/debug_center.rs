@@ -154,8 +154,11 @@ pub(crate) fn build_macro_hardware_report(
     table_label: &str,
     hwdb_label: &str,
     binding_count: usize,
+    activation_source: &str,
+    hwdb_remap_enabled: bool,
 ) -> (String, String) {
     let supported_text = if macro_supported { "yes" } else { "no" };
+    let remap_text = if hwdb_remap_enabled { "yes" } else { "no" };
     let report = format!(
         "### Macro Keys Hardware Report\n\n\
          | Field | Value |\n\
@@ -166,9 +169,11 @@ pub(crate) fn build_macro_hardware_report(
          | Daemon macro support | {supported_text} |\n\
          | `/sys/devices/platform/hp-wmi/macro_table` | {table_label} |\n\
          | Custom macro bindings | {binding_count} |\n\
-         | hwdb (`90-hp-keyboard-fixes.hwdb`) | {hwdb_label} |\n\n\
+         | hwdb (`90-hp-keyboard-fixes.hwdb`) | {hwdb_label} |\n\
+         | Activation source | `{activation_source}` |\n\
+         | Dynamic KP1-KP6 → F13-F18 remap | {remap_text} |\n\n\
          ### Checklist\n\
-         - [ ] Booted with `hp_wmi.force_macro_keys=1` (if board is not yet verified)\n\
+         - [ ] Enabled via GUI experimental toggle or `hp_wmi.force_macro_keys=1` (if board is not yet verified)\n\
          - [ ] `macro_table` sysfs node exists and can be read\n\
          - [ ] hwdb rules applied with `udevadm hwdb --update && udevadm trigger`\n\
          - [ ] Custom macros work when programmed in Macro Keys\n\
@@ -926,6 +931,14 @@ pub fn build_embedded(window: &gtk::ApplicationWindow) -> gtk::Box {
                 std::path::Path::new("/sys/devices/platform/hp-wmi/macro_table").exists();
             let hwdb_present =
                 std::path::Path::new("/etc/udev/hwdb.d/90-hp-keyboard-fixes.hwdb").exists();
+            let hwdb_remap_enabled =
+                std::fs::read_to_string("/etc/udev/hwdb.d/90-hp-keyboard-fixes.hwdb")
+                    .map(|contents| {
+                        contents.contains(&format!(":rn{board_name}:"))
+                            || contents.contains(&format!(":rn{board_name}*"))
+                    })
+                    .unwrap_or(false);
+            let activation_source = daemon_client::get_macro_source().await;
             let macro_supported = daemon_client::get_macro_supported().await;
             let config = daemon_client::get_macro_config().await;
             let binding_count = config
@@ -982,6 +995,8 @@ pub fn build_embedded(window: &gtk::ApplicationWindow) -> gtk::Box {
                 table_label,
                 hwdb_label,
                 binding_count,
+                &activation_source,
+                hwdb_remap_enabled,
             );
             *data_fill.borrow_mut() = Some((title, report));
             if let Some(btn) = submit_w.upgrade() {
