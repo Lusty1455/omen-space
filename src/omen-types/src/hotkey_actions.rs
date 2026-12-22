@@ -7,21 +7,14 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::fs::{self, OpenOptions};
-use std::io::Write;
+use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
 
 /// Maximum allowed byte length of a custom shell command.
 pub const MAX_CUSTOM_COMMAND_BYTES: usize = 1024;
 
 /// Settings key under which the actions object is stored.
 pub const SETTINGS_KEY: &str = "hotkey_actions";
-
-static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 /// Action performed when the OMEN key or a P1-P6 macro key is pressed.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -126,15 +119,29 @@ impl HotkeyActionsConfig {
     }
 
     /// Read actions from a parsed `settings.json` value, falling back to
-    /// defaults for missing or invalid entries.
+    /// defaults for missing or invalid entries. Each of the 7 keys is parsed
+    /// independently so one unknown/invalid action does not reset its siblings.
     pub fn from_settings(json: &Value) -> Self {
-        let Some(raw) = json.get(SETTINGS_KEY) else {
+        let Some(actions) = json.get(SETTINGS_KEY).and_then(Value::as_object) else {
             return Self::default();
         };
-        let Ok(cfg) = serde_json::from_value::<Self>(raw.clone()) else {
-            return Self::default();
+        let parse = |key: &str| -> HotkeyAction {
+            actions
+                .get(key)
+                .cloned()
+                .and_then(|v| serde_json::from_value::<HotkeyAction>(v).ok())
+                .unwrap_or_default()
         };
-        cfg.sanitized()
+        let raw = Self {
+            omen: parse("omen"),
+            p1: parse("p1"),
+            p2: parse("p2"),
+            p3: parse("p3"),
+            p4: parse("p4"),
+            p5: parse("p5"),
+            p6: parse("p6"),
+        };
+        raw.sanitized()
     }
 
     /// Persist actions into a `settings.json` object.
@@ -175,39 +182,28 @@ impl HotkeyActionsConfig {
     }
 
     pub fn save_to_path(&self, path: &std::path::Path) -> Result<(), String> {
-        let mut json: Value = fs::read_to_string(path)
-            .ok()
-            .and_then(|raw| serde_json::from_str::<Value>(&raw).ok())
-            .unwrap_or_else(|| Value::Object(serde_json::Map::new()));
-        if !json.is_object() {
-            json = Value::Object(serde_json::Map::new());
-        }
+        let mut json: Value = match fs::read_to_string(path) {
+            Ok(raw) => {
+                let parsed = serde_json::from_str::<Value>(&raw)
+                    .map_err(|e| format!("Failed to parse {}: {e}", path.display()))?;
+                if !parsed.is_object() {
+                    return Err(format!(
+                        "Refusing to overwrite {}: root is not a JSON object",
+                        path.display()
+                    ));
+                }
+                parsed
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+                Value::Object(serde_json::Map::new())
+            }
+            Err(e) => return Err(format!("Failed to read {}: {e}", path.display())),
+        };
         self.write_settings(&mut json);
-        if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
-            fs::create_dir_all(dir)
-                .map_err(|e| format!("Failed to create {}: {e}", dir.display()))?;
-        }
         let body = serde_json::to_string_pretty(&json)
             .map_err(|e| format!("Failed to serialize settings: {e}"))?;
-        let seq = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
-        let tmp_path = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let write_res = opts.open(&tmp_path).and_then(|mut f| {
-            f.write_all(body.as_bytes())?;
-            f.sync_all()
-        });
-        if let Err(e) = write_res {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("Failed to write {}: {e}", tmp_path.display()));
-        }
-        if let Err(e) = fs::rename(&tmp_path, path) {
-            let _ = fs::remove_file(&tmp_path);
-            return Err(format!("Failed to replace {}: {e}", path.display()));
-        }
-        Ok(())
+        crate::write_atomic_private(path, body.as_bytes())
+            .map_err(|e| format!("Failed to write {}: {e}", path.display()))
     }
 
     /// Replace any invalid custom command actions with `Disabled` so
@@ -340,5 +336,66 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_to_path_preserves_existing_and_errors_on_corrupt_json() {
+        let dir = std::env::temp_dir().join(format!("omen-hotkey-corrupt-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+
+        // Corrupt JSON: return Err and leave original file untouched.
+        let corrupt = dir.join("settings.json");
+        fs::write(&corrupt, "{ not valid json").unwrap();
+        let cfg = HotkeyActionsConfig {
+            omen: HotkeyAction::OpenGui,
+            ..Default::default()
+        };
+        assert!(cfg.save_to_path(&corrupt).is_err());
+        assert_eq!(fs::read_to_string(&corrupt).unwrap(), "{ not valid json");
+
+        // Non-object JSON root: return Err and leave original file untouched.
+        let array_root = dir.join("array.json");
+        fs::write(&array_root, "[1, 2, 3]").unwrap();
+        assert!(cfg.save_to_path(&array_root).is_err());
+        assert_eq!(fs::read_to_string(&array_root).unwrap(), "[1, 2, 3]");
+
+        // Preserves unrelated keys and supports extensionless filenames.
+        let plain = dir.join("settings");
+        fs::write(&plain, r#"{"overlay_hotkey":"Shift+F2"}"#).unwrap();
+        cfg.save_to_path(&plain).expect("save extensionless");
+        let parsed: Value =
+            serde_json::from_str(&fs::read_to_string(&plain).unwrap()).expect("parse");
+        assert_eq!(parsed["overlay_hotkey"], json!("Shift+F2"));
+        assert_eq!(
+            HotkeyActionsConfig::from_settings(&parsed).omen,
+            HotkeyAction::OpenGui
+        );
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files should remain");
+
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn from_settings_falls_back_per_key() {
+        let json = json!({
+            "hotkey_actions": {
+                "omen": { "action": "open_gui" },
+                "p1": { "action": "launch_rockets" },
+                "p2": { "action": "toggle_overlay" },
+                "p3": { "action": 42 }
+            }
+        });
+        let cfg = HotkeyActionsConfig::from_settings(&json);
+        assert_eq!(cfg.omen, HotkeyAction::OpenGui);
+        assert_eq!(cfg.p1, HotkeyAction::Default);
+        assert_eq!(cfg.p2, HotkeyAction::ToggleOverlay);
+        assert_eq!(cfg.p3, HotkeyAction::Default);
+        assert_eq!(cfg.p4, HotkeyAction::Default);
     }
 }

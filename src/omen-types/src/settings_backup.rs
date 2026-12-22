@@ -7,12 +7,7 @@
 //! daemon runs as root and must not write into a home directory.
 
 use serde_json::{Map, Value};
-use std::fs::{self, OpenOptions};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-
-#[cfg(unix)]
-use std::os::unix::fs::OpenOptionsExt;
 
 /// `(bundle key, file name in ~/.config/omenspace/)`.
 pub const USER_FILES: &[(&str, &str)] = &[
@@ -78,32 +73,20 @@ pub fn restore_user_settings(bundle: &Value, dir: &Path) -> Result<Vec<String>, 
         let Some(v) = user.get(*key) else { continue };
         let sanitized = if *key == "gui" {
             let mut cloned = v.clone();
-            strip_hotkey_run_commands(&mut cloned);
+            let stripped = strip_hotkey_run_commands(&mut cloned);
+            if stripped > 0 {
+                eprintln!(
+                    "omen-types: stripped {stripped} hotkey run_command action(s) from backup settings"
+                );
+            }
             cloned
         } else {
             v.clone()
         };
         let text = serde_json::to_string_pretty(&sanitized).map_err(|e| e.to_string())?;
         let path = dir.join(file);
-        fs::create_dir_all(dir).map_err(|e| format!("{}: {}", dir.display(), e))?;
-        let tmp = dir.join(format!("{}.import-tmp.{}", file, std::process::id()));
-        let _ = fs::remove_file(&tmp);
-        let mut opts = OpenOptions::new();
-        opts.write(true).create_new(true);
-        #[cfg(unix)]
-        opts.mode(0o600);
-        let write_res = opts.open(&tmp).and_then(|mut f| {
-            f.write_all(text.as_bytes())?;
-            f.sync_all()
-        });
-        if let Err(e) = write_res {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("{}: {}", tmp.display(), e));
-        }
-        if let Err(e) = fs::rename(&tmp, &path) {
-            let _ = fs::remove_file(&tmp);
-            return Err(format!("{}: {}", path.display(), e));
-        }
+        crate::write_atomic_private(&path, text.as_bytes())
+            .map_err(|e| format!("{}: {}", path.display(), e))?;
         restored.push((*key).to_string());
     }
     Ok(restored)
@@ -181,6 +164,7 @@ pub fn utc_date(unix: u64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use std::fs;
 
     #[test]
     fn utc_date_matches_known_days() {
@@ -276,6 +260,42 @@ mod tests {
             parsed["hotkey_actions"]["p3"]["action"],
             json!("toggle_overlay")
         );
+        let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn restore_user_settings_handles_non_object_hotkey_actions_without_tmp_leftovers() {
+        let base = std::env::temp_dir().join(format!("omen-nonobj-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&base);
+        let bundle = json!({
+            "format": "omen-space-settings",
+            "settings": {},
+            "user": {
+                "gui": {
+                    "overlay_hotkey": "Shift+F2",
+                    "hotkey_actions": ["not", "an", "object"]
+                },
+                "fan_presets": "also-not-an-object"
+            }
+        });
+        let restored = restore_user_settings(&bundle, &base).expect("restore");
+        assert_eq!(restored, vec!["gui", "fan_presets"]);
+        let parsed: Value =
+            serde_json::from_str(&fs::read_to_string(base.join("settings.json")).unwrap())
+                .expect("parse gui settings");
+        assert_eq!(parsed["overlay_hotkey"], json!("Shift+F2"));
+        assert_eq!(parsed["hotkey_actions"], json!(["not", "an", "object"]));
+        assert_eq!(
+            strip_hotkey_run_commands(&mut json!([1, 2, 3])),
+            0,
+            "non-object JSON is ignored"
+        );
+        let leftovers: Vec<_> = fs::read_dir(&base)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().contains(".tmp."))
+            .collect();
+        assert!(leftovers.is_empty(), "no temp files should remain");
         let _ = fs::remove_dir_all(&base);
     }
 }
