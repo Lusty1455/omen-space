@@ -317,23 +317,79 @@ mod tests {
 
     #[test]
     fn raw_200_playcd_ignored_for_media_devices() {
-        use crate::hotkey_monitor::{resolve_hotkey_for_device, ModState};
+        use crate::hotkey_monitor::{resolve_hotkey_for_device, DeviceTraits, ModState};
         use omen_types::hotkey::HotkeySpec;
         let mods = ModState::default();
         let binding = HotkeySpec::default();
+        let keyboard = DeviceTraits {
+            allow_raw_200: true,
+            ..Default::default()
+        };
+        let media = DeviceTraits::default();
         assert_eq!(
-            resolve_hotkey_for_device(200, &mods, &binding, true),
+            resolve_hotkey_for_device(200, &mods, &binding, keyboard),
             Some("omen")
         );
-        assert_eq!(resolve_hotkey_for_device(200, &mods, &binding, false), None);
+        assert_eq!(resolve_hotkey_for_device(200, &mods, &binding, media), None);
+        for device in [keyboard, media] {
+            assert_eq!(
+                resolve_hotkey_for_device(148, &mods, &binding, device),
+                Some("omen")
+            );
+        }
+    }
+
+    #[test]
+    fn prog2_is_the_omen_key_only_on_the_hp_wmi_device() {
+        use crate::hotkey_monitor::{resolve_hotkey_for_device, DeviceTraits, ModState};
+        use omen_types::hotkey::{HotkeyModifiers, HotkeySpec};
+        let mods = ModState::default();
+        let binding = HotkeySpec::default();
+        let hp_wmi = DeviceTraits {
+            allow_raw_200: true,
+            is_hp_wmi: true,
+        };
+        let keyboard = DeviceTraits {
+            allow_raw_200: true,
+            is_hp_wmi: false,
+        };
+
+        // hp-wmi sends the OMEN key as KEY_PROG2 (#555).
         assert_eq!(
-            resolve_hotkey_for_device(148, &mods, &binding, true),
+            resolve_hotkey_for_device(149, &mods, &binding, hp_wmi),
             Some("omen")
         );
+        // On a keyboard the same code is a P/macro key.
         assert_eq!(
-            resolve_hotkey_for_device(148, &mods, &binding, false),
-            Some("omen")
+            resolve_hotkey_for_device(149, &mods, &binding, keyboard),
+            Some("prog2")
         );
+        // Other keys on the hp-wmi device keep their meaning.
+        assert_eq!(
+            resolve_hotkey_for_device(256, &mods, &binding, hp_wmi),
+            Some("prog3")
+        );
+        // A user who bound the overlay to this key keeps that binding.
+        let overlay_on_prog2 = HotkeySpec::with_label(149, HotkeyModifiers::default(), "Launch2");
+        assert_eq!(
+            resolve_hotkey_for_device(149, &mods, &overlay_on_prog2, hp_wmi),
+            Some("overlay")
+        );
+    }
+
+    #[test]
+    fn one_omen_press_seen_on_two_devices_counts_once() {
+        use crate::hotkey_monitor::is_duplicate_press;
+        let t0 = Instant::now();
+        let ms = |n| t0 + Duration::from_millis(n);
+        let mut last = None;
+        assert!(!is_duplicate_press(&mut last, "omen", t0));
+        assert!(is_duplicate_press(&mut last, "omen", ms(20)));
+        assert!(!is_duplicate_press(&mut last, "omen", ms(260)));
+        // A different hotkey is never swallowed, and macro keys are not limited.
+        assert!(!is_duplicate_press(&mut last, "overlay", ms(270)));
+        assert!(!is_duplicate_press(&mut last, "p1", ms(280)));
+        assert!(!is_duplicate_press(&mut last, "p1", ms(290)));
     }
 
     // ── Issue #282 — ACPI cooldown throttle logic ─────────────────────────────
