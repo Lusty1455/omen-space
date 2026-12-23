@@ -127,19 +127,60 @@ pub(crate) fn resolve_hotkey(
     }
 }
 
-/// Device-aware wrapper around [`resolve_hotkey`]: code 200 is `KEY_PLAYCD` in
-/// evdev (sent by Bluetooth AVRCP headsets and media remotes), so only treat it
-/// as the raw OMEN scancode on devices that do not also advertise `KEY_PAUSECD`.
+/// Input device name registered by the `hp-wmi` kernel driver.
+pub(crate) const HP_WMI_HOTKEYS_NAME: &str = "HP WMI hotkeys";
+
+/// What a listened input device tells us about ambiguous key codes.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct DeviceTraits {
+    /// Accept raw code 200 as the OMEN key on this device.
+    pub(crate) allow_raw_200: bool,
+    /// The device is the `hp-wmi` driver's own hotkey device.
+    pub(crate) is_hp_wmi: bool,
+}
+
+/// Device-aware wrapper around [`resolve_hotkey`]:
+///
+/// - Code 200 is `KEY_PLAYCD` in evdev (sent by Bluetooth AVRCP headsets and
+///   media remotes), so only treat it as the raw OMEN scancode on devices that
+///   do not also advertise `KEY_PAUSECD`.
+/// - `hp-wmi` reports the OMEN key (WMI event 0x21a5) as `KEY_PROG2`, while on
+///   the internal keyboard that code is a P/macro key. Treat it as the OMEN key
+///   only when it comes from the `hp-wmi` device (#555).
 pub(crate) fn resolve_hotkey_for_device(
     key_code: u16,
     mods: &ModState,
     binding: &HotkeySpec,
-    allow_raw_200: bool,
+    device: DeviceTraits,
 ) -> Option<&'static str> {
-    if key_code == 200 && !allow_raw_200 {
+    if key_code == 200 && !device.allow_raw_200 {
         return None;
     }
-    resolve_hotkey(key_code, mods, binding)
+    // Resolve first, so an overlay hotkey bound to this key keeps priority.
+    match resolve_hotkey(key_code, mods, binding) {
+        Some("prog2") if device.is_hp_wmi => Some("omen"),
+        name => name,
+    }
+}
+
+/// Whether `name` repeats the last debounced hotkey within 250 ms. Some boards
+/// can report one press on two devices (e.g. the keyboard and `hp-wmi`), which
+/// must not toggle the overlay or run the OMEN key action twice.
+pub(crate) fn is_duplicate_press(
+    last: &mut Option<(&'static str, Instant)>,
+    name: &'static str,
+    now: Instant,
+) -> bool {
+    if !matches!(name, "overlay" | "omen") {
+        return false;
+    }
+    if last.is_some_and(|(prev_name, prev)| {
+        prev_name == name && now.duration_since(prev) < Duration::from_millis(250)
+    }) {
+        return true;
+    }
+    *last = Some((name, now));
+    false
 }
 
 /// `~/.config/omenspace/settings.json` of the active graphical user.
@@ -233,8 +274,7 @@ impl HotkeyMonitor {
 
     async fn monitor_loop(connection: Connection, binding: Arc<RwLock<HotkeySpec>>) {
         loop {
-            // (device path, accept raw code 200 as the OMEN key on this device)
-            let mut matching_devices: Vec<(std::path::PathBuf, bool)> = Vec::new();
+            let mut matching_devices: Vec<(std::path::PathBuf, DeviceTraits)> = Vec::new();
             let mut omen_device_found = false;
 
             if let Ok(mut dir) = tokio::fs::read_dir("/dev/input").await {
@@ -265,14 +305,17 @@ impl HotkeyMonitor {
                                 a.contains(evdev::RelativeAxisCode::REL_X)
                                     || a.contains(evdev::RelativeAxisCode::REL_Y)
                             });
-                            let raw200_is_omen = !dev
-                                .supported_keys()
-                                .is_some_and(|k| k.contains(KeyCode::KEY_PAUSECD));
+                            let traits = DeviceTraits {
+                                allow_raw_200: !dev
+                                    .supported_keys()
+                                    .is_some_and(|k| k.contains(KeyCode::KEY_PAUSECD)),
+                                is_hp_wmi: dev.name() == Some(HP_WMI_HOTKEYS_NAME),
+                            };
                             if has_prog1 {
                                 omen_device_found = true;
                             }
                             if is_keyboard && !is_mouse {
-                                matching_devices.push((path, raw200_is_omen));
+                                matching_devices.push((path, traits));
                             }
                         }
                     }
@@ -297,12 +340,12 @@ impl HotkeyMonitor {
             let mut join_set = tokio::task::JoinSet::new();
             let shared_mods: Arc<Mutex<SharedModState>> =
                 Arc::new(Mutex::new(SharedModState::default()));
-            let last_overlay_emit: Arc<Mutex<Option<Instant>>> = Arc::new(Mutex::new(None));
-            for (device_id, (path, raw200_is_omen)) in matching_devices.into_iter().enumerate() {
+            let last_emit: Arc<Mutex<Option<(&'static str, Instant)>>> = Arc::new(Mutex::new(None));
+            for (device_id, (path, traits)) in matching_devices.into_iter().enumerate() {
                 let conn = connection.clone();
                 let binding = binding.clone();
                 let shared_mods = shared_mods.clone();
-                let last_overlay_emit = last_overlay_emit.clone();
+                let last_emit = last_emit.clone();
                 join_set.spawn(async move {
                     let Ok(file) = std::fs::OpenOptions::new()
                         .read(true)
@@ -364,23 +407,14 @@ impl HotkeyMonitor {
                                                 key_code,
                                                 &mods,
                                                 &spec,
-                                                raw200_is_omen,
+                                                traits,
                                             ) {
-                                                if name == "overlay" {
-                                                    let now = Instant::now();
-                                                    let debounced = if let Ok(mut guard) = last_overlay_emit.lock() {
-                                                        if guard.is_some_and(|prev| now.duration_since(prev) < Duration::from_millis(250)) {
-                                                            true
-                                                        } else {
-                                                            *guard = Some(now);
-                                                            false
-                                                        }
-                                                    } else {
-                                                        false
-                                                    };
-                                                    if debounced {
-                                                        continue;
-                                                    }
+                                                let duplicate = last_emit
+                                                    .lock()
+                                                    .map(|mut last| is_duplicate_press(&mut last, name, Instant::now()))
+                                                    .unwrap_or(false);
+                                                if duplicate {
+                                                    continue;
                                                 }
                                                 info!("HotkeyMonitor: Detected Hotkey / Macro Key: {}", name);
                                                 let _ = conn.emit_signal(
