@@ -78,8 +78,8 @@ async fn notify_dbus_error(context: &str, err: impl std::fmt::Display) {
     eprintln!("[omen-gui] {}", body);
 
     if let Ok(conn) = zbus::Connection::session().await {
-        let mut hints = std::collections::HashMap::<&str, zbus::zvariant::Value>::new();
-        hints.insert("urgency", zbus::zvariant::Value::U8(1));
+        let mut hints = std::collections::HashMap::<&str, zbus::Variant>::new();
+        hints.insert("urgency", zbus::Variant::U8(1));
 
         let _ = conn
             .call_method(

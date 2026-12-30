@@ -322,11 +322,11 @@ impl DesktopNotifier {
         if Self::has_direct_session_bus() {
             if let Ok(connection) = Connection::session().await {
                 let mut hints = std::collections::HashMap::new();
-                hints.insert("urgency", zbus::zvariant::Value::U8(urgency));
+                hints.insert("urgency", zbus::Variant::U8(urgency));
                 // Routine notices must not pile up in the notification history (#327).
                 // Critical (urgency 2) notices stay persistent.
                 if urgency < 2 {
-                    hints.insert("transient", zbus::zvariant::Value::Bool(true));
+                    hints.insert("transient", zbus::Variant::Bool(true));
                 }
 
                 match connection
@@ -392,7 +392,7 @@ impl DesktopNotifier {
         if Self::has_direct_session_bus() {
             if let Ok(connection) = Connection::session().await {
                 let mut hints = std::collections::HashMap::new();
-                hints.insert("urgency", zbus::zvariant::Value::U8(2u8)); // critical
+                hints.insert("urgency", zbus::Variant::U8(2u8)); // critical
 
                 match connection
                     .call_method(

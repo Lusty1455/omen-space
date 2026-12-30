@@ -883,7 +883,7 @@ impl PowerService {
                     &(
                         "net.hadess.PowerProfiles",
                         "ActiveProfile",
-                        zbus::zvariant::Value::from(ppd_profile),
+                        zbus::Variant::from(ppd_profile),
                     ),
                 ),
             )

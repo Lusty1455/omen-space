@@ -11,6 +11,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Fixed
 - **Fans dropping after Max mode with separate curves (`omen-space-daemon`):** The new fan smoothing kept its own record of the last speed for separate CPU and GPU curves, and Max mode and thermal protection didn't update it. Going back to the curves could drop the fans from 100% to an old, much lower speed and then raise them by only 4% per second. All fan modes now share one record, so the fans step down from their real speed. After the firmware has controlled the fans, the first target applies at once.
 
+### Changed
+- **zbus 6 and ksni 0.4:** Updated the D-Bus and tray libraries together, because ksni 0.4 needs zbus 6. The GUI, overlay and tray now turn on zbus's `tokio` feature themselves, so that their D-Bus connections also run on Tokio when a crate is built on its own, as the Nix package does.
+
 ---
 
 ## [2.9.1] - 2026-12-28

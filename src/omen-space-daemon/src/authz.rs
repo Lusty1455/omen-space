@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, Ordering};
 use zbus::fdo;
 use zbus::message::Header;
-use zbus::zvariant::Value;
+use zbus::Variant;
 
 pub const ACTION_EVERYDAY: &str = "org.hp.omen.everyday";
 pub const ACTION_SENSITIVE: &str = "org.hp.omen.sensitive";
@@ -123,8 +123,8 @@ async fn polkit_check(conn: &zbus::Connection, sender: &str, action: &str) -> Po
     } else {
         POLKIT_EVERYDAY.lock().await
     };
-    let mut subject_details: HashMap<&str, Value<'_>> = HashMap::new();
-    subject_details.insert("name", Value::from(sender));
+    let mut subject_details: HashMap<&str, Variant<'_>> = HashMap::new();
+    subject_details.insert("name", Variant::from(sender));
     let subject = ("system-bus-name", subject_details);
     let details: HashMap<&str, &str> = HashMap::new();
     let reply = conn

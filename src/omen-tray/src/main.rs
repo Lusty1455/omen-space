@@ -2,7 +2,7 @@ mod i18n;
 mod overlay_proc;
 
 use i18n::t;
-use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+use ksni::menu::{CheckmarkItem, StandardItem, Submenu};
 use ksni::MenuItem;
 use ksni::TrayMethods;
 use log::{error, info, warn};
@@ -300,7 +300,7 @@ impl ksni::Tray for Tray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         spawn_gui();
     }
 
@@ -313,7 +313,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: t("tray_open").into(),
                 icon_name: "omenspace".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     spawn_gui();
                 }),
                 ..Default::default()
@@ -322,7 +322,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: t("tray_overlay").into(),
                 icon_name: "preferences-desktop-display".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     spawn_task(async {
                         toggle_overlay().await;
                     });
@@ -331,13 +331,13 @@ impl ksni::Tray for Tray {
             }
             .into(),
             MenuItem::Separator,
-            SubMenu {
+            Submenu {
                 label: t("power_profile").into(),
                 submenu: vec![
                     CheckmarkItem {
                         label: t("perf").into(),
                         checked: cur_power == "performance",
-                        activate: Box::new(|tray: &mut Self| {
+                        activate: Box::new(|tray: &mut Self, _| {
                             tray.power_profile = "performance".into();
                             spawn_task(async {
                                 set_power_profile("performance").await;
@@ -349,7 +349,7 @@ impl ksni::Tray for Tray {
                     CheckmarkItem {
                         label: t("balanced").into(),
                         checked: cur_power == "balanced",
-                        activate: Box::new(|tray: &mut Self| {
+                        activate: Box::new(|tray: &mut Self, _| {
                             tray.power_profile = "balanced".into();
                             spawn_task(async {
                                 set_power_profile("balanced").await;
@@ -361,7 +361,7 @@ impl ksni::Tray for Tray {
                     CheckmarkItem {
                         label: t("eco").into(),
                         checked: cur_power == "power-saver" || cur_power == "eco",
-                        activate: Box::new(|tray: &mut Self| {
+                        activate: Box::new(|tray: &mut Self, _| {
                             tray.power_profile = "power-saver".into();
                             spawn_task(async {
                                 set_power_profile("power-saver").await;
@@ -374,13 +374,13 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
-            SubMenu {
+            Submenu {
                 label: t("fan_mode").into(),
                 submenu: vec![
                     CheckmarkItem {
                         label: t("auto").into(),
                         checked: cur_fan == "auto",
-                        activate: Box::new(|tray: &mut Self| {
+                        activate: Box::new(|tray: &mut Self, _| {
                             tray.fan_mode = "auto".into();
                             spawn_task(async {
                                 set_fan_mode("auto").await;
@@ -392,7 +392,7 @@ impl ksni::Tray for Tray {
                     CheckmarkItem {
                         label: t("max").into(),
                         checked: cur_fan == "max",
-                        activate: Box::new(|tray: &mut Self| {
+                        activate: Box::new(|tray: &mut Self, _| {
                             tray.fan_mode = "max".into();
                             spawn_task(async {
                                 set_fan_mode("max").await;
@@ -404,7 +404,7 @@ impl ksni::Tray for Tray {
                     CheckmarkItem {
                         label: t("ec").into(),
                         checked: cur_fan == "ec",
-                        activate: Box::new(|tray: &mut Self| {
+                        activate: Box::new(|tray: &mut Self, _| {
                             tray.fan_mode = "ec".into();
                             spawn_task(async {
                                 set_fan_mode("ec").await;
@@ -433,7 +433,7 @@ impl ksni::Tray for Tray {
                     CheckmarkItem {
                         label: t(mode).into(),
                         checked: cur_gpu == mode,
-                        activate: Box::new(move |_tray: &mut Self| {
+                        activate: Box::new(move |_tray: &mut Self, _| {
                             let selected = mode_owned.clone();
                             spawn_task(async move {
                                 set_gpu_mode(&selected).await;
@@ -445,7 +445,7 @@ impl ksni::Tray for Tray {
                 );
             }
             items.push(
-                SubMenu {
+                Submenu {
                     label: t("gpu_mode").into(),
                     submenu: gpu_submenu,
                     ..Default::default()
@@ -459,7 +459,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: t("exit").into(),
                 icon_name: "application-exit".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     let _ = Command::new("pkill")
                         .arg("-TERM")
                         .arg("-x")

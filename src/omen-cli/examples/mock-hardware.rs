@@ -160,12 +160,12 @@ async fn main() -> Result<()> {
         mode: "auto".into(),
         profile: "balanced".into(),
     }));
-    let conn = Builder::session()?
-        .name("org.hp.omen")?
-        .serve_at("/org/hp/omen/SysMon", Monitor(shared.clone()))?
-        .serve_at("/org/hp/omen/Fan", Fan(shared.clone()))?
-        .serve_at("/org/hp/omen/Power", Power(shared.clone()))?
-        .serve_at("/org/hp/omen/Platform", Platform)?
+    let conn = Builder::session()
+        .name("org.hp.omen")
+        .serve_at("/org/hp/omen/SysMon", Monitor(shared.clone()))
+        .serve_at("/org/hp/omen/Fan", Fan(shared.clone()))
+        .serve_at("/org/hp/omen/Power", Power(shared.clone()))
+        .serve_at("/org/hp/omen/Platform", Platform)
         .build()
         .await?;
     let monitor = conn

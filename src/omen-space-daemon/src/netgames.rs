@@ -160,7 +160,7 @@ fn read_procs(uid: u32) -> HashMap<u32, ProcInfo> {
     default_path = "/com/feralinteractive/GameMode"
 )]
 trait GameModeGames {
-    fn list_games(&self) -> zbus::Result<Vec<(i32, zbus::zvariant::OwnedObjectPath)>>;
+    fn list_games(&self) -> zbus::Result<Vec<(i32, zbus::OwnedObjectPath)>>;
 }
 
 #[zbus::proxy(
@@ -173,9 +173,9 @@ trait UserManager {
         &self,
         name: &str,
         mode: &str,
-        properties: &[(&str, zbus::zvariant::Value<'_>)],
-        aux: &[(&str, &[(&str, zbus::zvariant::Value<'_>)])],
-    ) -> zbus::Result<zbus::zvariant::OwnedObjectPath>;
+        properties: &[(&str, zbus::Variant<'_>)],
+        aux: &[(&str, &[(&str, zbus::Variant<'_>)])],
+    ) -> zbus::Result<zbus::OwnedObjectPath>;
     fn attach_processes_to_unit(
         &self,
         unit: &str,
@@ -202,7 +202,7 @@ pub async fn run_helper() -> i32 {
 }
 
 async fn helper() -> zbus::Result<()> {
-    use zbus::zvariant::Value;
+    use zbus::Variant;
     let uid = unsafe { libc::getuid() };
     let conn = zbus::Connection::session().await?;
     let dbus = zbus::fdo::DBusProxy::new(&conn).await?;
@@ -237,14 +237,14 @@ async fn helper() -> zbus::Result<()> {
             let res = if created.contains(&unit) {
                 systemd.attach_processes_to_unit(&unit, "", &pids).await
             } else {
-                let props: [(&str, Value<'_>); 4] = [
+                let props: [(&str, Variant<'_>); 4] = [
                     (
                         "Description",
-                        Value::from("Game detected by OMEN Space via GameMode"),
+                        Variant::from("Game detected by OMEN Space via GameMode"),
                     ),
-                    ("Slice", Value::from(crate::netprio::SLICE_NAME)),
-                    ("CollectMode", Value::from("inactive-or-failed")),
-                    ("PIDs", Value::from(pids.clone())),
+                    ("Slice", Variant::from(crate::netprio::SLICE_NAME)),
+                    ("CollectMode", Variant::from("inactive-or-failed")),
+                    ("PIDs", Variant::from(pids.clone())),
                 ];
                 systemd
                     .start_transient_unit(&unit, "fail", &props, &[])
