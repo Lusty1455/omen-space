@@ -14,6 +14,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 ### Changed
 - **zbus 6 and ksni 0.4:** Updated the D-Bus and tray libraries together, because ksni 0.4 needs zbus 6. The GUI, overlay and tray now turn on zbus's `tokio` feature themselves, so that their D-Bus connections also run on Tokio when a crate is built on its own, as the Nix package does.
 
+### Security
+- **Any local user could cut the daemon off from D-Bus (`Cargo.lock`):** Updated `zbus` from 5.19.0 to 5.19.2 and `zvariant` to 5.15.2, which fix two denial-of-service advisories (`GHSA-pw6x-mf6v-82h4`, `GHSA-v9rf-3vmw-55xv`). One crafted message could make a zbus service stop answering calls, even a service that runs as root.
+
 ---
 
 ## [2.9.1] - 2026-12-28
