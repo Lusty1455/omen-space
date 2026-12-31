@@ -221,14 +221,23 @@ pub fn read_sysfs_battery_reading() -> Option<BatteryReading> {
 /// the daemon's StateDirectory so it survives restarts and reboots.
 pub const HOLD_UNSUPPORTED_MARKER: &str = "/var/lib/omen-space-daemon/battery_hold_unsupported";
 
-/// `false` once the firmware has been seen rejecting `hold`.
+const HOLD_UNSUPPORTED_MARKER_V2: &str = "0x2B hold (0x0300) rejected on AC below 100% (v2)\n";
+
+fn hold_supported_at(path: &Path) -> bool {
+    // Legacy markers written before the AC + <100% guard can be false positives
+    // from transient BIOS SBCO 0x35 rejections (e.g. MBFC == 1 at 100% or
+    // ACCC == 0 on battery); treat only v2-verified markers as unsupported.
+    !std::fs::read_to_string(path).is_ok_and(|s| s.contains("(v2)"))
+}
+
+/// `false` once the firmware has been seen rejecting `hold` under valid AC + <100% conditions.
 pub fn hold_supported() -> bool {
-    !Path::new(HOLD_UNSUPPORTED_MARKER).exists()
+    hold_supported_at(Path::new(HOLD_UNSUPPORTED_MARKER))
 }
 
 /// Remember that `hold` is rejected so future shutdowns skip it silently.
 pub fn mark_hold_unsupported() {
-    if let Err(e) = std::fs::write(HOLD_UNSUPPORTED_MARKER, b"0x2B hold (0x0300) rejected\n") {
+    if let Err(e) = std::fs::write(HOLD_UNSUPPORTED_MARKER, HOLD_UNSUPPORTED_MARKER_V2) {
         warn!("BatteryLimiter: could not record hold-unsupported marker: {e}");
     }
 }
@@ -474,6 +483,7 @@ impl HysteresisLimiter {
         cfg: &BatteryLimitConfig,
         writer: &mut impl ChargeModeWriter,
     ) -> Option<ChargeMode> {
+        self.hold_rejected = false;
         let cap = reading.map(|r| r.capacity).unwrap_or(100);
         if !cfg.enabled || cfg.bypass {
             if self.state != LimiterState::Disabled {
@@ -482,11 +492,18 @@ impl HysteresisLimiter {
             return Some(ChargeMode::Auto);
         }
 
-        let want_hold = cfg.off_hold && cap > cfg.start_pct;
+        let is_full = reading.is_some_and(|r| r.is_full || r.capacity >= 100);
+        let on_ac = reading.is_some_and(|r| r.on_ac);
+        // HP BIOS WMI 0x2B `hold` (0x0300) legitimately returns 0x35 (-EIO) when
+        // the battery is already full (EC MBFC == 1) or AC is disconnected
+        // (EC ACCC == 0). Skip `hold` when already full / reading is missing,
+        // and only treat a rejection as permanent firmware non-support when on
+        // AC below 100%.
+        let want_hold = reading.is_some() && cfg.off_hold && !is_full && cap > cfg.start_pct;
         if want_hold && self.hold_supported {
             match writer.set_mode(ChargeMode::Hold) {
                 Ok(()) => {
-                    info!("BatteryLimiter [shutdown]: cap={cap}% -> hold");
+                    info!("BatteryLimiter [shutdown]: cap={cap}% on_ac={on_ac} -> hold");
                     self.last_written_mode = Some(ChargeMode::Hold);
                     return Some(ChargeMode::Hold);
                 }
@@ -496,18 +513,32 @@ impl HysteresisLimiter {
                     // `inhibit` state we cannot reason about across power-off:
                     // fall back to `auto`, the same as off_hold = false.
                     if self.write_mode(writer, ChargeMode::Auto, "shutdown_hold_fallback", cap) {
-                        info!(
-                            "BatteryLimiter: firmware rejected 'hold' ({e}); \
-                             treating it as unsupported on this machine"
-                        );
-                        self.hold_rejected = true;
+                        if on_ac {
+                            info!(
+                                "BatteryLimiter: firmware rejected 'hold' ({e}) \
+                                 at cap={cap}% on AC; treating it as unsupported on this machine"
+                            );
+                            self.hold_rejected = true;
+                            self.hold_supported = false;
+                        } else {
+                            info!(
+                                "BatteryLimiter: firmware rejected 'hold' ({e}) \
+                                 while unplugged (cap={cap}%); falling back to auto without \
+                                 marking unsupported"
+                            );
+                        }
                         return Some(ChargeMode::Auto);
                     }
                     return None;
                 }
             }
         }
-        self.write_mode(writer, ChargeMode::Auto, "shutdown", cap)
+        let reason = if cfg.off_hold && is_full && cap > cfg.start_pct {
+            "shutdown_full"
+        } else {
+            "shutdown"
+        };
+        self.write_mode(writer, ChargeMode::Auto, reason, cap)
             .then_some(ChargeMode::Auto)
     }
 }
@@ -689,7 +720,94 @@ mod tests {
 
         assert_eq!(lim.on_shutdown(high, &c, &mut fw), Some(ChargeMode::Auto));
         assert!(lim.hold_rejected);
+        assert!(!lim.hold_supported);
         assert_eq!(fw.read_mode().as_deref(), Some("auto"));
+
+        // Subsequent shutdown in the same daemon lifetime skips `hold`.
+        fw.calls.clear();
+        assert_eq!(lim.on_shutdown(high, &c, &mut fw), Some(ChargeMode::Auto));
+        assert_eq!(fw.calls, vec![ChargeMode::Auto]);
+    }
+
+    #[test]
+    fn shutdown_skips_hold_when_full_or_reading_missing_without_marking_unsupported() {
+        let mut lim = HysteresisLimiter::new();
+        let mut fw = FakeWriter::new();
+        fw.reject_hold = true;
+        let c = cfg(85, 70);
+
+        // 100% / is_full=true: HP BIOS SBCO returns 0x35 when MBFC==1; must skip hold.
+        let full_100 = Some(reading(100, true, true));
+        assert_eq!(
+            lim.on_shutdown(full_100, &c, &mut fw),
+            Some(ChargeMode::Auto)
+        );
+        assert!(!lim.hold_rejected);
+        assert!(lim.hold_supported);
+        assert_eq!(fw.calls, vec![ChargeMode::Auto]);
+
+        // status=Full even at 99%.
+        fw.calls.clear();
+        let full_99 = Some(reading(99, true, true));
+        assert_eq!(
+            lim.on_shutdown(full_99, &c, &mut fw),
+            Some(ChargeMode::Auto)
+        );
+        assert!(!lim.hold_rejected);
+        assert!(lim.hold_supported);
+        assert_eq!(fw.calls, vec![ChargeMode::Auto]);
+
+        // Missing battery reading: safe fallback to auto, never poison support flag.
+        fw.calls.clear();
+        assert_eq!(lim.on_shutdown(None, &c, &mut fw), Some(ChargeMode::Auto));
+        assert!(!lim.hold_rejected);
+        assert!(lim.hold_supported);
+        assert_eq!(fw.calls, vec![ChargeMode::Auto]);
+    }
+
+    #[test]
+    fn shutdown_unplugged_hold_rejection_does_not_mark_unsupported() {
+        let mut lim = HysteresisLimiter::new();
+        let mut fw = FakeWriter::new();
+        fw.reject_hold = true;
+        let c = cfg(85, 70);
+        let unplugged = Some(reading(85, false, false));
+
+        assert_eq!(
+            lim.on_shutdown(unplugged, &c, &mut fw),
+            Some(ChargeMode::Auto)
+        );
+        assert!(!lim.hold_rejected);
+        assert!(lim.hold_supported);
+        assert_eq!(fw.calls, vec![ChargeMode::Auto]);
+    }
+
+    #[test]
+    fn shutdown_resets_stale_hold_rejected_and_marker_ignores_legacy_false_positive() {
+        // F2: `hold_rejected` must not stay sticky across later shutdowns.
+        let mut lim = HysteresisLimiter::new();
+        let mut fw = FakeWriter::new();
+        fw.reject_hold = true;
+        let c = cfg(85, 70);
+        let ac_85 = Some(reading(85, true, false));
+        assert_eq!(lim.on_shutdown(ac_85, &c, &mut fw), Some(ChargeMode::Auto));
+        assert!(lim.hold_rejected);
+
+        lim.hold_supported = true;
+        fw.reject_hold = false;
+        assert_eq!(lim.on_shutdown(ac_85, &c, &mut fw), Some(ChargeMode::Hold));
+        assert!(!lim.hold_rejected);
+
+        // F1: Legacy marker without `(v2)` must not permanently block `hold`.
+        let tmp =
+            std::env::temp_dir().join(format!("omen-hold-marker-test-{}", std::process::id()));
+        let _ = std::fs::remove_file(&tmp);
+        assert!(hold_supported_at(&tmp));
+        std::fs::write(&tmp, b"0x2B hold (0x0300) rejected\n").unwrap();
+        assert!(hold_supported_at(&tmp));
+        std::fs::write(&tmp, HOLD_UNSUPPORTED_MARKER_V2).unwrap();
+        assert!(!hold_supported_at(&tmp));
+        let _ = std::fs::remove_file(&tmp);
     }
 
     #[test]
