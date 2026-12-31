@@ -927,22 +927,19 @@ prepare_update_repo() {
         fi
 
         echo "Source tree not found in $(pwd); fetching latest repository into $CACHE_REPO..."
-        mkdir -p "/var/cache/omen-space"
-        chmod 755 "/var/cache/omen-space"
-        if [ -e "$CACHE_REPO" ] || [ -L "$CACHE_REPO" ]; then
-            if ! is_root_trusted_repo "$CACHE_REPO"; then
-                echo "ERROR: Cached repository at $CACHE_REPO is not root-only; refusing to update from it." >&2
-                return 1
-            fi
+        # Check existing ancestors even when the checkout is missing.
+        if ! is_root_trusted_repo "$CACHE_REPO"; then
+            echo "ERROR: Unsafe cache path at $CACHE_REPO; refusing to update." >&2
+            return 1
         fi
+        mkdir -p "/var/cache/omen-space" || return 1
         if [ -d "$CACHE_REPO/.git" ]; then
             if [ -n "$(git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" status --porcelain)" ]; then
                 echo "ERROR: Cached checkout contains local changes; preserve them before updating." >&2
                 return 1
             fi
         else
-            rm -rf "$CACHE_REPO"
-            git -c core.hooksPath=/dev/null clone --depth 1 "$official_repo" "$CACHE_REPO"
+            git -c core.hooksPath=/dev/null clone --depth 1 "$official_repo" "$CACHE_REPO" || return 1
         fi
         if ! is_root_trusted_repo "$CACHE_REPO"; then
             echo "ERROR: Cached repository at $CACHE_REPO is not root-only; refusing to update from it." >&2
