@@ -2,7 +2,7 @@ mod i18n;
 mod overlay_proc;
 
 use i18n::t;
-use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
+use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
 use ksni::MenuItem;
 use ksni::TrayMethods;
 use log::{error, info, warn};
@@ -309,6 +309,19 @@ impl ksni::Tray for Tray {
         let cur_fan = self.fan_mode.as_str();
         let cur_gpu = self.gpu_mode.as_str();
 
+        let power_selected = match cur_power {
+            "performance" => 0,
+            "balanced" => 1,
+            "power-saver" | "eco" => 2,
+            _ => usize::MAX,
+        };
+        let fan_selected = match cur_fan {
+            "auto" => 0,
+            "max" => 1,
+            "ec" => 2,
+            _ => usize::MAX,
+        };
+
         let mut items: Vec<ksni::MenuItem<Self>> = vec![
             StandardItem {
                 label: t("tray_open").into(),
@@ -333,87 +346,71 @@ impl ksni::Tray for Tray {
             MenuItem::Separator,
             SubMenu {
                 label: t("power_profile").into(),
-                submenu: vec![
-                    CheckmarkItem {
-                        label: t("perf").into(),
-                        checked: cur_power == "performance",
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.power_profile = "performance".into();
-                            spawn_task(async {
-                                set_power_profile("performance").await;
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: t("balanced").into(),
-                        checked: cur_power == "balanced",
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.power_profile = "balanced".into();
-                            spawn_task(async {
-                                set_power_profile("balanced").await;
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: t("eco").into(),
-                        checked: cur_power == "power-saver" || cur_power == "eco",
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.power_profile = "power-saver".into();
-                            spawn_task(async {
-                                set_power_profile("power-saver").await;
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                ],
+                submenu: vec![RadioGroup {
+                    selected: power_selected,
+                    select: Box::new(|tray: &mut Self, idx| {
+                        let profile = match idx {
+                            0 => "performance",
+                            1 => "balanced",
+                            2 => "power-saver",
+                            _ => return,
+                        };
+                        tray.power_profile = profile.into();
+                        spawn_task(async move {
+                            set_power_profile(profile).await;
+                        });
+                    }),
+                    options: vec![
+                        RadioItem {
+                            label: t("perf").into(),
+                            ..Default::default()
+                        },
+                        RadioItem {
+                            label: t("balanced").into(),
+                            ..Default::default()
+                        },
+                        RadioItem {
+                            label: t("eco").into(),
+                            ..Default::default()
+                        },
+                    ],
+                }
+                .into()],
                 ..Default::default()
             }
             .into(),
             SubMenu {
                 label: t("fan_mode").into(),
-                submenu: vec![
-                    CheckmarkItem {
-                        label: t("auto").into(),
-                        checked: cur_fan == "auto",
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.fan_mode = "auto".into();
-                            spawn_task(async {
-                                set_fan_mode("auto").await;
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: t("max").into(),
-                        checked: cur_fan == "max",
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.fan_mode = "max".into();
-                            spawn_task(async {
-                                set_fan_mode("max").await;
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                    CheckmarkItem {
-                        label: t("ec").into(),
-                        checked: cur_fan == "ec",
-                        activate: Box::new(|tray: &mut Self| {
-                            tray.fan_mode = "ec".into();
-                            spawn_task(async {
-                                set_fan_mode("ec").await;
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                ],
+                submenu: vec![RadioGroup {
+                    selected: fan_selected,
+                    select: Box::new(|tray: &mut Self, idx| {
+                        let mode = match idx {
+                            0 => "auto",
+                            1 => "max",
+                            2 => "ec",
+                            _ => return,
+                        };
+                        tray.fan_mode = mode.into();
+                        spawn_task(async move {
+                            set_fan_mode(mode).await;
+                        });
+                    }),
+                    options: vec![
+                        RadioItem {
+                            label: t("auto").into(),
+                            ..Default::default()
+                        },
+                        RadioItem {
+                            label: t("max").into(),
+                            ..Default::default()
+                        },
+                        RadioItem {
+                            label: t("ec").into(),
+                            ..Default::default()
+                        },
+                    ],
+                }
+                .into()],
                 ..Default::default()
             }
             .into(),
@@ -426,28 +423,32 @@ impl ksni::Tray for Tray {
             cur_gpu,
         );
         if !gpu_modes.is_empty() {
-            let mut gpu_submenu: Vec<ksni::MenuItem<Self>> = Vec::new();
-            for mode in gpu_modes {
-                let mode_owned = mode.to_string();
-                gpu_submenu.push(
-                    CheckmarkItem {
-                        label: t(mode).into(),
-                        checked: cur_gpu == mode,
-                        activate: Box::new(move |_tray: &mut Self| {
-                            let selected = mode_owned.clone();
-                            spawn_task(async move {
-                                set_gpu_mode(&selected).await;
-                            });
-                        }),
-                        ..Default::default()
-                    }
-                    .into(),
-                );
-            }
+            let gpu_selected = gpu_modes
+                .iter()
+                .position(|&mode| mode == cur_gpu)
+                .unwrap_or(usize::MAX);
+            let gpu_options = gpu_modes
+                .iter()
+                .map(|&mode| RadioItem {
+                    label: t(mode).into(),
+                    ..Default::default()
+                })
+                .collect();
             items.push(
                 SubMenu {
                     label: t("gpu_mode").into(),
-                    submenu: gpu_submenu,
+                    submenu: vec![RadioGroup {
+                        selected: gpu_selected,
+                        select: Box::new(move |_tray: &mut Self, idx| {
+                            if let Some(&selected) = gpu_modes.get(idx) {
+                                spawn_task(async move {
+                                    set_gpu_mode(selected).await;
+                                });
+                            }
+                        }),
+                        options: gpu_options,
+                    }
+                    .into()],
                     ..Default::default()
                 }
                 .into(),
