@@ -1400,6 +1400,17 @@ fn add_preset_to_box(
     actions_box.append(&edit_btn);
     actions_box.append(&del_btn);
     actions_box.set_opacity(0.0);
+    if p_btn.is_active() {
+        actions_box.add_css_class("os-preset-actions-selected");
+    }
+    let actions_for_toggle = actions_box.clone();
+    p_btn.connect_toggled(move |btn| {
+        if btn.is_active() {
+            actions_for_toggle.add_css_class("os-preset-actions-selected");
+        } else {
+            actions_for_toggle.remove_css_class("os-preset-actions-selected");
+        }
+    });
     overlay.add_overlay(&actions_box);
 
     let hover = gtk::EventControllerMotion::new();
