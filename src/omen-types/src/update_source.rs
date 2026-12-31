@@ -141,8 +141,6 @@ pub fn cache_update_script(from_gui: bool) -> String {
         r#"set -eu
 umask 022
 C={cache}
-mkdir -p "$(dirname "$C")"
-chmod 755 "$(dirname "$C")"
 check_root_only() {{
     local p="$1"
     [ -e "$p" ] || [ -L "$p" ] || return 0
@@ -158,8 +156,8 @@ while :; do
     [ "$p" = "/" ] && break
     p=$(dirname "$p")
 done
+mkdir -p "$(dirname "$C")"
 if [ ! -d "$C/.git" ]; then
-    rm -rf "$C"
     git -c core.hooksPath=/dev/null clone --depth 1 {url} "$C"
 fi
 for p in "$C" "$C/setup.sh" "$C/driver" "$C/driver/setup.sh" "$C/.git" "$C/.git/config" "$C/.git/hooks"; do
@@ -253,6 +251,9 @@ mod tests {
             assert!(s.contains(CACHE_REPO));
             assert!(s.contains(OFFICIAL_REPO_URL));
             assert!(s.contains("core.hooksPath=/dev/null"));
+            assert!(s.find("check_root_only \"$p\"").unwrap() < s.find("mkdir -p").unwrap());
+            assert!(!s.contains("chmod "));
+            assert!(!s.contains("rm -rf"));
             assert!(s.contains(flag));
             assert!(!s.contains("repo_path"));
         }
