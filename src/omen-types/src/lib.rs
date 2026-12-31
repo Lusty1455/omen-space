@@ -7,6 +7,7 @@ pub mod i18n;
 pub mod macro_keys;
 pub mod package;
 pub mod settings_backup;
+pub mod update_source;
 
 static ATOMIC_TMP_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 

@@ -416,44 +416,26 @@ pub(super) struct UpdateUiTargets {
     pub(super) status_icon: gtk::Image,
 }
 
-/// Locate the source checkout's `setup.sh` (one that has a full source tree).
-fn resolve_repo_setup_script() -> Option<String> {
-    let home_dir = std::env::var("HOME").unwrap_or_else(|_| "/root".to_string());
-    let mut candidate_dirs: Vec<String> = Vec::new();
-    if let Ok(p) = std::fs::read_to_string("/etc/omen-space/repo_path") {
-        let trimmed = p.trim();
-        if !trimmed.is_empty() {
-            candidate_dirs.push(trimmed.to_string());
-        }
+/// Locate a trusted root-only source checkout with `driver/setup.sh`.
+/// Matches the daemon's trust rule so `omen-gui` never invokes a user-writable
+/// script via `pkexec`.
+fn resolve_trusted_driver_setup(
+    source: &omen_types::update_source::UpdateSource,
+) -> Option<String> {
+    let dir = std::path::Path::new(&source.path);
+    if !dir.join("driver/setup.sh").exists() {
+        return None;
     }
-    candidate_dirs.extend([
-        format!("{}/Projeler/omen-space", home_dir),
-        format!("{}/Projects/omen-space", home_dir),
-        format!("{}/omen-space", home_dir),
-        format!("{}/Downloads/omen-space", home_dir),
-        "/var/cache/omen-space/repo".to_string(),
-        "/opt/omen-space".to_string(),
-    ]);
-
-    candidate_dirs
-        .into_iter()
-        .find(|dir| {
-            std::path::Path::new(&format!("{}/setup.sh", dir)).exists()
-                && std::path::Path::new(&format!("{}/Cargo.toml", dir)).exists()
-        })
-        .map(|dir| format!("{}/setup.sh", dir))
+    omen_types::update_source::repo_trust_issue(dir)
+        .is_none()
+        .then(|| dir.join("setup.sh").display().to_string())
 }
 
 /// Rebuild and reload only the kernel driver via `setup.sh repair-driver`.
 /// Returns Ok(()) on success or the tail of the script output on failure.
 pub(super) async fn run_driver_repair() -> Result<(), String> {
-    let setup = resolve_repo_setup_script()
-        .filter(|p| {
-            std::path::Path::new(p)
-                .parent()
-                .map(|d| d.join("driver/setup.sh").exists())
-                .unwrap_or(false)
-        })
+    let source = omen_types::update_source::update_source();
+    let setup = resolve_trusted_driver_setup(&source)
         .ok_or_else(|| "Driver sources not found; run a full update instead.".to_string())?;
 
     let output = crate::daemon_client::get_runtime()
@@ -485,9 +467,10 @@ pub(super) async fn run_driver_repair() -> Result<(), String> {
     Err(lines[start..].join("\n"))
 }
 
-fn build_pkexec_update_command() -> tokio::process::Command {
-    let valid_repo_setup = resolve_repo_setup_script();
-    let (_, _, _, update_channel) = resolve_installed_build();
+fn build_pkexec_update_command_for(
+    source: &omen_types::update_source::UpdateSource,
+    update_channel: &str,
+) -> tokio::process::Command {
     let channel_env = format!("OMEN_UPDATE_CHANNEL={update_channel}");
 
     let mut cmd_builder = tokio::process::Command::new("pkexec");
@@ -497,36 +480,28 @@ fn build_pkexec_update_command() -> tokio::process::Command {
         .arg("OMEN_NONINTERACTIVE=1")
         .arg(&channel_env);
 
-    if let Some(setup_path) = valid_repo_setup {
+    // Same trust boundary as the daemon: run a configured checkout directly
+    // only when root-only; otherwise bootstrap/update from the fixed root copy.
+    if source.untrusted_reason.is_none() {
         cmd_builder
             .arg("bash")
-            .arg(setup_path)
-            .arg("update")
-            .arg("--from-gui");
-    } else if std::path::Path::new("/usr/share/omen-space/setup.sh").exists() {
-        cmd_builder
-            .arg("bash")
-            .arg("/usr/share/omen-space/setup.sh")
+            .arg(format!("{}/setup.sh", source.path))
             .arg("update")
             .arg("--from-gui");
     } else {
-        let bootstrap_script = concat!(
-            "set -e; ",
-            "CACHE_REPO=/var/cache/omen-space/repo; ",
-            "mkdir -p /var/cache/omen-space /etc/omen-space; ",
-            "if [ -d \"$CACHE_REPO/.git\" ]; then ",
-            "  git -c safe.directory=\"$CACHE_REPO\" -C \"$CACHE_REPO\" fetch --all --prune && ",
-            "  git -c safe.directory=\"$CACHE_REPO\" -C \"$CACHE_REPO\" merge --ff-only origin/main; ",
-            "else ",
-            "  rm -rf \"$CACHE_REPO\" && git clone --depth 1 https://github.com/omenspace/omen-space.git \"$CACHE_REPO\"; ",
-            "fi; ",
-            "echo \"$CACHE_REPO\" > /etc/omen-space/repo_path; ",
-            "exec bash \"$CACHE_REPO/setup.sh\" update --from-gui"
-        );
-        cmd_builder.arg("bash").arg("-c").arg(bootstrap_script);
+        cmd_builder
+            .arg("bash")
+            .arg("-c")
+            .arg(omen_types::update_source::cache_update_script(true));
     }
 
     cmd_builder
+}
+
+fn build_pkexec_update_command() -> tokio::process::Command {
+    let source = omen_types::update_source::update_source();
+    let (_, _, _, update_channel) = resolve_installed_build();
+    build_pkexec_update_command_for(&source, &update_channel)
 }
 
 fn process_log_line(
@@ -733,4 +708,60 @@ pub(super) async fn run_fwupd_check_async() -> (
         .output()
         .await;
     (refresh, updates)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use omen_types::update_source::{UpdateSource, CACHE_REPO};
+
+    fn args_of(cmd: &tokio::process::Command) -> Vec<String> {
+        cmd.as_std()
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect()
+    }
+
+    #[test]
+    fn untrusted_source_uses_fixed_cache_script_not_user_path() {
+        let user_src = UpdateSource {
+            configured: Some("/home/u/omen-space".into()),
+            untrusted_reason: Some("/home/u is owned by uid 1000".into()),
+            path: CACHE_REPO.into(),
+        };
+        let args = args_of(&build_pkexec_update_command_for(&user_src, "canary"));
+        assert!(!args.iter().any(|a| a.contains("/home/u/omen-space")));
+        assert!(args.iter().any(|a| a == "-c"));
+        assert!(args
+            .iter()
+            .any(|a| a.contains(CACHE_REPO) && a.contains("--from-gui")));
+    }
+
+    #[test]
+    fn trusted_source_runs_its_setup_directly() {
+        let root_src = UpdateSource {
+            configured: Some("/opt/omen-space".into()),
+            untrusted_reason: None,
+            path: "/opt/omen-space".into(),
+        };
+        let args = args_of(&build_pkexec_update_command_for(&root_src, "stable"));
+        assert!(args.iter().any(|a| a == "/opt/omen-space/setup.sh"));
+        assert!(args.iter().any(|a| a == "--from-gui"));
+        assert!(!args.iter().any(|a| a == "-c"));
+    }
+
+    #[test]
+    fn driver_repair_refuses_user_writable_checkout() {
+        let tmp = std::env::temp_dir().join(format!("omen-gui-drv-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        std::fs::create_dir_all(tmp.join("driver")).ok();
+        std::fs::write(tmp.join("driver/setup.sh"), "#!/bin/sh\n").ok();
+        let src = UpdateSource {
+            configured: Some(tmp.display().to_string()),
+            untrusted_reason: Some("owned by uid 1000".into()),
+            path: tmp.display().to_string(),
+        };
+        assert_eq!(resolve_trusted_driver_setup(&src), None);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
 }
