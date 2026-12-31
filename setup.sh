@@ -714,7 +714,7 @@ EOF
             killall -q -u "$SUDO_USER" omen-tray 2>/dev/null || true
             local tray_env=()
             collect_tray_env "$user_id" tray_env
-            (cd / && run_as_install_user env "${tray_env[@]}" setsid /usr/bin/omen-tray) </dev/null >/dev/null 2>&1 &
+            (cd / && run_as_install_user env "${tray_env[@]}" setsid -f /usr/bin/omen-tray) </dev/null >/dev/null 2>&1 || true
         fi
     fi
 
