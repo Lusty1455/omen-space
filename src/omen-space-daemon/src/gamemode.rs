@@ -264,8 +264,8 @@ async fn watch() -> zbus::Result<()> {
         .build()
         .await?;
     let props = PropertiesProxy::builder(&conn)
-        .destination(GM_NAME)?
-        .path(GM_PATH)?
+        .destination(GM_NAME)
+        .path(GM_PATH)
         .cache_properties(CacheProperties::No)
         .build()
         .await?;

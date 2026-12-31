@@ -31,9 +31,7 @@ impl PowerAutomationService {
             if let Ok(conn) = zbus::Connection::system().await {
                 if let Ok(proxy) = PropertiesProxy::builder(&conn)
                     .destination("net.hadess.PowerProfiles")
-                    .unwrap()
                     .path("/net/hadess/PowerProfiles")
-                    .unwrap()
                     .build()
                     .await
                 {

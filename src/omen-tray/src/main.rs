@@ -2,7 +2,7 @@ mod i18n;
 mod overlay_proc;
 
 use i18n::t;
-use ksni::menu::{RadioGroup, RadioItem, StandardItem, SubMenu};
+use ksni::menu::{RadioGroup, RadioItem, StandardItem, Submenu};
 use ksni::MenuItem;
 use ksni::TrayMethods;
 use log::{error, info, warn};
@@ -300,7 +300,7 @@ impl ksni::Tray for Tray {
         }
     }
 
-    fn activate(&mut self, _x: i32, _y: i32) {
+    fn activate(&mut self, _x: i32, _y: i32, _xdg_token: Option<String>) {
         spawn_gui();
     }
 
@@ -326,7 +326,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: t("tray_open").into(),
                 icon_name: "omenspace".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     spawn_gui();
                 }),
                 ..Default::default()
@@ -335,7 +335,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: t("tray_overlay").into(),
                 icon_name: "preferences-desktop-display".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     spawn_task(async {
                         toggle_overlay().await;
                     });
@@ -344,11 +344,11 @@ impl ksni::Tray for Tray {
             }
             .into(),
             MenuItem::Separator,
-            SubMenu {
+            Submenu {
                 label: t("power_profile").into(),
                 submenu: vec![RadioGroup {
                     selected: power_selected,
-                    select: Box::new(|tray: &mut Self, idx| {
+                    select: Box::new(|tray: &mut Self, idx, _| {
                         let profile = match idx {
                             0 => "performance",
                             1 => "balanced",
@@ -379,11 +379,11 @@ impl ksni::Tray for Tray {
                 ..Default::default()
             }
             .into(),
-            SubMenu {
+            Submenu {
                 label: t("fan_mode").into(),
                 submenu: vec![RadioGroup {
                     selected: fan_selected,
-                    select: Box::new(|tray: &mut Self, idx| {
+                    select: Box::new(|tray: &mut Self, idx, _| {
                         let mode = match idx {
                             0 => "auto",
                             1 => "max",
@@ -435,11 +435,11 @@ impl ksni::Tray for Tray {
                 })
                 .collect();
             items.push(
-                SubMenu {
+                Submenu {
                     label: t("gpu_mode").into(),
                     submenu: vec![RadioGroup {
                         selected: gpu_selected,
-                        select: Box::new(move |_tray: &mut Self, idx| {
+                        select: Box::new(move |_tray: &mut Self, idx, _| {
                             if let Some(&selected) = gpu_modes.get(idx) {
                                 spawn_task(async move {
                                     set_gpu_mode(selected).await;
@@ -460,7 +460,7 @@ impl ksni::Tray for Tray {
             StandardItem {
                 label: t("exit").into(),
                 icon_name: "application-exit".into(),
-                activate: Box::new(|_| {
+                activate: Box::new(|_, _| {
                     let _ = Command::new("pkill")
                         .arg("-TERM")
                         .arg("-x")

@@ -54,21 +54,13 @@ use zbus::connection::Builder;
     default_path = "/org/freedesktop/login1"
 )]
 trait Login1Manager {
-    fn inhibit(
-        &self,
-        what: &str,
-        who: &str,
-        why: &str,
-        mode: &str,
-    ) -> zbus::Result<zbus::zvariant::OwnedFd>;
+    fn inhibit(&self, what: &str, who: &str, why: &str, mode: &str) -> zbus::Result<zbus::OwnedFd>;
 
     #[zbus(signal)]
     fn prepare_for_sleep(&self, start: bool) -> zbus::Result<()>;
 }
 
-async fn acquire_sleep_inhibitor(
-    proxy: &Login1ManagerProxy<'_>,
-) -> Option<zbus::zvariant::OwnedFd> {
+async fn acquire_sleep_inhibitor(proxy: &Login1ManagerProxy<'_>) -> Option<zbus::OwnedFd> {
     match proxy
         .inhibit(
             "sleep",
@@ -144,20 +136,20 @@ fn attach_services<'a>(
     settings_service: &settings_backup::SettingsService,
     network_service: &netshape::NetworkService,
     security_service: &security::SecurityService,
-) -> zbus::Result<Builder<'a>> {
+) -> Builder<'a> {
     builder
-        .name("org.hp.omen")?
-        .serve_at("/org/hp/omen/Fan", fan_service.clone())?
-        .serve_at("/org/hp/omen/SysMon", sysmon_service.clone())?
-        .serve_at("/org/hp/omen/Power", power_service.clone())?
-        .serve_at("/org/hp/omen/Rgb", rgb_service.clone())?
-        .serve_at("/org/hp/omen/Mux", mux_service.clone())?
-        .serve_at("/org/hp/omen/Platform", platform_service.clone())?
-        .serve_at("/org/hp/omen/Undervolt", undervolt_service.clone())?
-        .serve_at("/org/hp/omen/Ryzen", ryzen_service.clone())?
-        .serve_at("/org/hp/omen/AppProfiles", game_auto.clone())?
-        .serve_at("/org/hp/omen/Settings", settings_service.clone())?
-        .serve_at("/org/hp/omen/Network", network_service.clone())?
+        .name("org.hp.omen")
+        .serve_at("/org/hp/omen/Fan", fan_service.clone())
+        .serve_at("/org/hp/omen/SysMon", sysmon_service.clone())
+        .serve_at("/org/hp/omen/Power", power_service.clone())
+        .serve_at("/org/hp/omen/Rgb", rgb_service.clone())
+        .serve_at("/org/hp/omen/Mux", mux_service.clone())
+        .serve_at("/org/hp/omen/Platform", platform_service.clone())
+        .serve_at("/org/hp/omen/Undervolt", undervolt_service.clone())
+        .serve_at("/org/hp/omen/Ryzen", ryzen_service.clone())
+        .serve_at("/org/hp/omen/AppProfiles", game_auto.clone())
+        .serve_at("/org/hp/omen/Settings", settings_service.clone())
+        .serve_at("/org/hp/omen/Network", network_service.clone())
         .serve_at("/org/hp/omen/Security", security_service.clone())
 }
 
@@ -247,7 +239,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
     let mut sys_conn = None;
     for attempt in 1..=10 {
         let builder = attach_services(
-            Builder::system()?,
+            Builder::system(),
             &fan_service,
             &sysmon_service,
             &power_service,
@@ -260,7 +252,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
             &settings_service,
             &network_service,
             &security_service,
-        )?;
+        );
         match builder.build().await {
             Ok(c) => {
                 sys_conn = Some(c);
@@ -291,7 +283,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                 );
                 authz::disable_for_session_bus();
                 attach_services(
-                    Builder::session()?,
+                    Builder::session(),
                     &fan_service,
                     &sysmon_service,
                     &power_service,
@@ -304,7 +296,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
                     &settings_service,
                     &network_service,
                     &security_service,
-                )?
+                )
                 .build()
                 .await?
             } else {
