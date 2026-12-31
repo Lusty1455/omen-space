@@ -410,16 +410,20 @@ do_build() {
 
     # 1. Prefer SUDO_USER's rustup toolchain if present
     if [[ -n "$user_home" && -x "$user_home/.cargo/bin/cargo" ]]; then
-        if ! rustc_meets_min_version "$user_home/.cargo/bin/rustc"; then
+        local user_cargo_home="$user_home/.cargo"
+        local user_rustup_home="$user_home/.rustup"
+        if ! CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
+            rustc_meets_min_version "$user_home/.cargo/bin/rustc"; then
             if [[ -x "$user_home/.cargo/bin/rustup" ]]; then
                 echo "Updating Rust toolchain for $SUDO_USER to stable (>= 1.85)..."
                 (cd "$user_home" && run_as_install_user "$user_home/.cargo/bin/rustup" update stable) || true
             fi
         fi
-        if rustc_meets_min_version "$user_home/.cargo/bin/rustc"; then
+        if CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
+            rustc_meets_min_version "$user_home/.cargo/bin/rustc"; then
             echo "Using Rust toolchain from $user_home/.cargo/bin (user: $SUDO_USER)..."
-            export CARGO_HOME="$user_home/.cargo"
-            export RUSTUP_HOME="${user_home}/.rustup"
+            export CARGO_HOME="$user_cargo_home"
+            export RUSTUP_HOME="$user_rustup_home"
             export PATH="$user_home/.cargo/bin:$PATH"
             cargo build --release
             return 0
