@@ -101,12 +101,52 @@ service_restart_daemon() {
     esac
 }
 
+# Return 0 only when `repo` and its sensitive ancestors/files are real (non-symlink),
+# owned by root (uid 0), and not writable by group or others.
+is_root_trusted_repo() {
+    local repo="$1"
+    [ -n "$repo" ] || return 1
+    case "$repo" in
+        /*) ;;
+        *) return 1 ;;
+    esac
+    case "$repo/" in
+        */./*|*/../*) return 1 ;;
+    esac
+
+    check_entry() {
+        local p="$1"
+        [ -e "$p" ] || [ -L "$p" ] || return 0
+        [ ! -L "$p" ] || return 1
+        local u m
+        u=$(stat -c %u "$p" 2>/dev/null) || return 1
+        m=$(stat -c %a "$p" 2>/dev/null) || return 1
+        [ "$u" = 0 ] && [ $(( 8#$m & 022 )) -eq 0 ]
+    }
+
+    local p="$repo"
+    while :; do
+        check_entry "$p" || return 1
+        [ "$p" = "/" ] && break
+        p=$(dirname "$p")
+    done
+
+    local rel
+    for rel in setup.sh driver driver/setup.sh .git .git/config .git/hooks; do
+        check_entry "$repo/$rel" || return 1
+    done
+}
+
 # Rebuild and reload only the kernel driver (used by the GUI "Repair" button).
 do_repair_driver() {
     require_booted_kernel
     local repo="$SCRIPT_DIR"
     if [ ! -f "$repo/driver/setup.sh" ] && [ -f /etc/omen-space/repo_path ]; then
         repo=$(tr -d '\r\n' < /etc/omen-space/repo_path)
+        if ! is_root_trusted_repo "$repo"; then
+            echo "ERROR: Configured driver source '$repo' is not root-owned; run a full update instead." >&2
+            exit 1
+        fi
     fi
     if [ ! -f "$repo/driver/setup.sh" ]; then
         echo "ERROR: Driver sources not found (looked in $SCRIPT_DIR and /etc/omen-space/repo_path)." >&2
@@ -876,46 +916,60 @@ prepare_update_repo() {
         if [ -f "/etc/omen-space/repo_path" ]; then
             saved_repo=$(tr -d '\r\n' < /etc/omen-space/repo_path || true)
         fi
+        CACHE_REPO="/var/cache/omen-space/repo"
         if [ -n "$saved_repo" ] && [ -f "$saved_repo/Cargo.toml" ] && [ -d "$saved_repo/.git" ]; then
-            echo "Using existing repository at $saved_repo..."
-            export OMEN_POST_PULL=0
-            exec bash "$saved_repo/setup.sh" update "$@"
+            if is_root_trusted_repo "$saved_repo"; then
+                echo "Using existing repository at $saved_repo..."
+                export OMEN_POST_PULL=0
+                exec bash "$saved_repo/setup.sh" update "$@"
+            fi
+            echo "Skipping untrusted repository at $saved_repo (not root-only); using $CACHE_REPO..."
         fi
 
-        CACHE_REPO="/var/cache/omen-space/repo"
         echo "Source tree not found in $(pwd); fetching latest repository into $CACHE_REPO..."
         mkdir -p "/var/cache/omen-space"
+        chmod 755 "/var/cache/omen-space"
+        if [ -e "$CACHE_REPO" ] || [ -L "$CACHE_REPO" ]; then
+            if ! is_root_trusted_repo "$CACHE_REPO"; then
+                echo "ERROR: Cached repository at $CACHE_REPO is not root-only; refusing to update from it." >&2
+                return 1
+            fi
+        fi
         if [ -d "$CACHE_REPO/.git" ]; then
-            if [ -n "$(git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" status --porcelain)" ]; then
+            if [ -n "$(git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" status --porcelain)" ]; then
                 echo "ERROR: Cached checkout contains local changes; preserve them before updating." >&2
                 return 1
             fi
         else
             rm -rf "$CACHE_REPO"
-            git clone --depth 1 "$official_repo" "$CACHE_REPO"
+            git -c core.hooksPath=/dev/null clone --depth 1 "$official_repo" "$CACHE_REPO"
+        fi
+        if ! is_root_trusted_repo "$CACHE_REPO"; then
+            echo "ERROR: Cached repository at $CACHE_REPO is not root-only; refusing to update from it." >&2
+            return 1
         fi
         local cache_remote cache_url
         cache_remote=$(resolve_update_remote "$CACHE_REPO")
-        cache_url=$(git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" remote get-url "$cache_remote" 2>/dev/null || echo "$cache_remote")
+        cache_url=$(git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" remote get-url "$cache_remote" 2>/dev/null || echo "$cache_remote")
         if [ "$update_channel" = "stable" ]; then
-            git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" fetch --prune --force "$cache_remote" '+refs/tags/v*:refs/omen-upstream-tags/v*'
+            git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" fetch --prune --force "$cache_remote" '+refs/tags/v*:refs/omen-upstream-tags/v*'
             target_tag=$(resolve_stable_tag "$CACHE_REPO" "$cache_url")
             [ -n "$target_tag" ] || { echo "ERROR: No stable release tag found." >&2; return 1; }
-            git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" checkout --detach "refs/omen-upstream-tags/$target_tag"
+            git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" checkout --detach "refs/omen-upstream-tags/$target_tag"
         else
-            git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" fetch "$cache_remote" main --prune
-            if git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" symbolic-ref -q HEAD >/dev/null 2>&1; then
-                if ! git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" merge --ff-only FETCH_HEAD; then
+            git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" fetch "$cache_remote" main --prune
+            if git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" symbolic-ref -q HEAD >/dev/null 2>&1; then
+                if ! git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" merge --ff-only FETCH_HEAD; then
                     echo "ERROR: Cached history diverges from ${cache_remote}/main. Resolve it before updating; no commits were discarded." >&2
                     return 1
                 fi
             else
-                if git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" show-ref --verify --quiet refs/heads/main \
-                    && ! git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" merge-base --is-ancestor refs/heads/main FETCH_HEAD; then
+                if git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" show-ref --verify --quiet refs/heads/main \
+                    && ! git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" merge-base --is-ancestor refs/heads/main FETCH_HEAD; then
                     echo "ERROR: Cached history diverges from ${cache_remote}/main. Resolve it before updating; no commits were discarded." >&2
                     return 1
                 fi
-                git -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" checkout -B main FETCH_HEAD
+                git -c core.hooksPath=/dev/null -c safe.directory="$CACHE_REPO" -C "$CACHE_REPO" checkout -B main FETCH_HEAD
             fi
         fi
         if [ "$update_channel" = "canary" ]; then
