@@ -631,7 +631,7 @@ static void hp_omen_rgb_init_state(struct hp_omen_rgb *rgb,
 
 static const struct dmi_system_id hp_omen_single_zone_boards[];
 
-static int hp_omen_keyboard_init(struct hp_omen_extra *priv)
+static int __init hp_omen_keyboard_init(struct hp_omen_extra *priv)
 {
 	struct hp_omen_rgb *rgb = &priv->keyboard;
 	u8 info[4] = { 0 };
