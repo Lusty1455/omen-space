@@ -240,5 +240,45 @@ class UpdateSafety(unittest.TestCase):
         self.assertEqual(r.stderr, "")
 
 
+    def test_prepare_update_repo_disables_git_hooks(self):
+        self.remote_commit()
+        marker = self.root / "hook_ran"
+        for hook_name in ("post-checkout", "post-merge"):
+            hook = self.work / ".git/hooks" / hook_name
+            hook.write_text(f"#!/bin/bash\necho {hook_name} >> '{marker}'\n")
+            hook.chmod(0o755)
+        result = self.invoke()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse(marker.exists(), marker.read_text() if marker.exists() else "")
+
+    def test_do_repair_driver_rejects_untrusted_script_dir(self):
+        setup_text = (ROOT / "setup.sh").read_text()
+        repair_fn = re.search(r"(?ms)^do_repair_driver\(\) \{.*?^\}", setup_text).group(0)
+        driver_dir = self.work / "driver"
+        driver_dir.mkdir()
+        marker = self.root / "driver_ran"
+        stub = driver_dir / "setup.sh"
+        stub.write_text(f"#!/bin/bash\necho RAN > '{marker}'\n")
+        stub.chmod(0o755)
+        script = (
+            "set -euo pipefail\n"
+            f"SCRIPT_DIR='{self.work}'\n"
+            "require_booted_kernel() { :; }\n"
+            "emit_step() { :; }\n"
+            "service_restart_daemon() { :; }\n"
+            "is_root_trusted_repo() { return 1; }\n"
+            + repair_fn + "\ndo_repair_driver\n"
+        )
+        result = subprocess.run(["bash", "-s"], input=script, text=True, capture_output=True)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertFalse(marker.exists(), "untrusted driver/setup.sh executed")
+
+    def test_prepare_update_repo_skips_untrusted_script_dir_when_root(self):
+        setup_text = (ROOT / "setup.sh").read_text()
+        self.assertIn("is_root_trusted_repo \"$SCRIPT_DIR\"", setup_text)
+        prep_fn = re.search(r"(?ms)^prepare_update_repo\(\) \{.*?^\}", setup_text).group(0)
+        self.assertIn("-c core.hooksPath=/dev/null", prep_fn.split('if [ -d ".git" ]')[1])
+
+
 if __name__ == "__main__":
     unittest.main()

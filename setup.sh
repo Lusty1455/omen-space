@@ -143,10 +143,10 @@ do_repair_driver() {
     local repo="$SCRIPT_DIR"
     if [ ! -f "$repo/driver/setup.sh" ] && [ -f /etc/omen-space/repo_path ]; then
         repo=$(tr -d '\r\n' < /etc/omen-space/repo_path)
-        if ! is_root_trusted_repo "$repo"; then
-            echo "ERROR: Configured driver source '$repo' is not root-owned; run a full update instead." >&2
-            exit 1
-        fi
+    fi
+    if ! is_root_trusted_repo "$repo"; then
+        echo "ERROR: Configured driver source '$repo' is not root-owned; run a full update instead." >&2
+        exit 1
     fi
     if [ ! -f "$repo/driver/setup.sh" ]; then
         echo "ERROR: Driver sources not found (looked in $SCRIPT_DIR and /etc/omen-space/repo_path)." >&2
@@ -623,8 +623,8 @@ do_install() {
     # Record installed build metadata (version + git commit + timestamp)
     local pkg_ver git_sha git_short now_iso update_channel exact_tag
     pkg_ver=$(grep -m1 '^version[[:space:]]*=' "$SCRIPT_DIR/src/omen-gui/Cargo.toml" 2>/dev/null | sed -E 's/.*"([^"]+)".*/\1/' || echo "unknown")
-    git_sha=$(git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || echo "unknown")
-    git_short=$(git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" rev-parse --short=7 HEAD 2>/dev/null || echo "unknown")
+    git_sha=$(git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" rev-parse HEAD 2>/dev/null || echo "unknown")
+    git_short=$(git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" rev-parse --short=7 HEAD 2>/dev/null || echo "unknown")
     now_iso=$(date -u +"%Y-%m-%dT%H:%M:%SZ" 2>/dev/null || echo "")
     if [ -n "${OMEN_UPDATE_CHANNEL:-}" ]; then
         if [ "$OMEN_UPDATE_CHANNEL" = "canary" ]; then
@@ -634,7 +634,7 @@ do_install() {
         fi
     else
         update_channel="canary"
-        exact_tag=$(git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)
+        exact_tag=$(git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" describe --tags --exact-match HEAD 2>/dev/null || true)
         if [[ "$exact_tag" == "v${pkg_ver}" ]]; then
             update_channel="stable"
         fi
@@ -864,7 +864,7 @@ verify_expected_commit() {
     local dir="$1"
     local expected="${OMEN_EXPECTED_COMMIT:-}"
     [ -n "$expected" ] || return 0
-    if ! git -c safe.directory="$dir" -C "$dir" merge-base --is-ancestor "$expected" HEAD 2>/dev/null; then
+    if ! git -c core.hooksPath=/dev/null -c safe.directory="$dir" -C "$dir" merge-base --is-ancestor "$expected" HEAD 2>/dev/null; then
         echo "ERROR: Fetched code does not contain commit $expected that GitHub reported; not building it." >&2
         return 1
     fi
@@ -875,8 +875,8 @@ prepare_update_repo() {
     resolve_update_remote() {
         local repo_dir="$1"
         local origin_url=""
-        origin_url=$(git -c safe.directory="$repo_dir" -C "$repo_dir" remote get-url origin 2>/dev/null || true)
-        if git -c safe.directory="$repo_dir" -C "$repo_dir" remote get-url upstream >/dev/null 2>&1; then
+        origin_url=$(git -c core.hooksPath=/dev/null -c safe.directory="$repo_dir" -C "$repo_dir" remote get-url origin 2>/dev/null || true)
+        if git -c core.hooksPath=/dev/null -c safe.directory="$repo_dir" -C "$repo_dir" remote get-url upstream >/dev/null 2>&1; then
             echo "upstream"
         elif [[ "$origin_url" == *"github.com"* ]] && [[ "$origin_url" != *"omenspace/omen-space"* ]]; then
             echo "https://github.com/omenspace/omen-space.git"
@@ -896,11 +896,11 @@ prepare_update_repo() {
                 | sed -nE 's/.*"tag_name"[[:space:]]*:[[:space:]]*"(v[0-9]+\.[0-9]+\.[0-9]+)".*/\1/p' \
                 | head -n 1 || true)
         fi
-        if [ -n "$tag" ] && git -c safe.directory="$repo_dir" -C "$repo_dir" rev-parse -q --verify "refs/omen-upstream-tags/${tag}^{commit}" >/dev/null 2>&1; then
+        if [ -n "$tag" ] && git -c core.hooksPath=/dev/null -c safe.directory="$repo_dir" -C "$repo_dir" rev-parse -q --verify "refs/omen-upstream-tags/${tag}^{commit}" >/dev/null 2>&1; then
             echo "$tag"
             return 0
         fi
-        git -c safe.directory="$repo_dir" -C "$repo_dir" for-each-ref \
+        git -c core.hooksPath=/dev/null -c safe.directory="$repo_dir" -C "$repo_dir" for-each-ref \
             --format='%(refname)' 'refs/omen-upstream-tags/v*' 2>/dev/null \
             | sed 's|^refs/omen-upstream-tags/||' \
             | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
@@ -912,6 +912,12 @@ prepare_update_repo() {
     echo "====================================="
     echo " Updating OMENSpace repository..."
     echo "====================================="
+
+    local script_dir_trusted=1
+    if [ "$EUID" -eq 0 ] && [ "${OMEN_POST_PULL:-0}" != "1" ] && [ -f "Cargo.toml" ] \
+        && ! is_root_trusted_repo "$SCRIPT_DIR"; then
+        script_dir_trusted=0
+    fi
 
     local update_channel=""
     local official_repo="https://github.com/omenspace/omen-space.git"
@@ -929,7 +935,8 @@ prepare_update_repo() {
         update_channel=$(sed -nE 's/.*"update_channel"[[:space:]]*:[[:space:]]*"(stable|canary)".*/\1/p' /etc/omen-space/build_info.json 2>/dev/null | head -n 1 || true)
     fi
     if [ -z "$update_channel" ]; then
-        if [ -d ".git" ] && git -c safe.directory="$SCRIPT_DIR" symbolic-ref -q HEAD >/dev/null 2>&1; then
+        if [ "$script_dir_trusted" -eq 1 ] && [ -d ".git" ] \
+            && git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" symbolic-ref -q HEAD >/dev/null 2>&1; then
             update_channel="canary"
         else
             update_channel="stable"
@@ -940,7 +947,10 @@ prepare_update_repo() {
     fi
     export OMEN_UPDATE_CHANNEL="$update_channel"
 
-    if [ ! -f "Cargo.toml" ]; then
+    if [ ! -f "Cargo.toml" ] || [ "$script_dir_trusted" -eq 0 ]; then
+        if [ "$script_dir_trusted" -eq 0 ]; then
+            echo "Skipping untrusted repository at $SCRIPT_DIR (not root-only); using cache..."
+        fi
         local saved_repo=""
         if [ -f "/etc/omen-space/repo_path" ]; then
             saved_repo=$(tr -d '\r\n' < /etc/omen-space/repo_path || true)
@@ -1010,37 +1020,37 @@ prepare_update_repo() {
     if [ -d ".git" ] && [ "${OMEN_POST_PULL:-0}" != "1" ]; then
         local update_remote remote_url
         update_remote=$(resolve_update_remote "$SCRIPT_DIR")
-        remote_url=$(git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" remote get-url "$update_remote" 2>/dev/null || echo "$update_remote")
+        remote_url=$(git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" remote get-url "$update_remote" 2>/dev/null || echo "$update_remote")
         echo "Fetching latest $update_channel update from ${update_remote} in $SCRIPT_DIR..."
-        if [ -n "$(git -c safe.directory="$SCRIPT_DIR" status --porcelain)" ]; then
+        if [ -n "$(git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" status --porcelain)" ]; then
             echo "ERROR: Local source changes found in $SCRIPT_DIR. Commit or stash them before updating." >&2
             return 1
         fi
 
         if [ "$update_channel" = "stable" ]; then
-            if git -c safe.directory="$SCRIPT_DIR" fetch --prune --force "$update_remote" '+refs/tags/v*:refs/omen-upstream-tags/v*'; then
+            if git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" fetch --prune --force "$update_remote" '+refs/tags/v*:refs/omen-upstream-tags/v*'; then
                 target_tag=$(resolve_stable_tag "$SCRIPT_DIR" "$remote_url")
                 [ -n "$target_tag" ] || { echo "ERROR: No stable release tag found." >&2; return 1; }
-                git -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" checkout --detach "refs/omen-upstream-tags/$target_tag"
+                git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" -C "$SCRIPT_DIR" checkout --detach "refs/omen-upstream-tags/$target_tag"
                 export OMEN_POST_PULL=1
                 exec bash "$SCRIPT_DIR/setup.sh" update "$@"
             else
                 echo "Warning: Failed to fetch release tags from ${update_remote}. Building current checkout..."
             fi
         else
-            if git -c safe.directory="$SCRIPT_DIR" fetch "$update_remote" main --prune; then
-                if git -c safe.directory="$SCRIPT_DIR" symbolic-ref -q HEAD >/dev/null 2>&1; then
-                    if ! git -c safe.directory="$SCRIPT_DIR" merge --ff-only FETCH_HEAD; then
+            if git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" fetch "$update_remote" main --prune; then
+                if git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" symbolic-ref -q HEAD >/dev/null 2>&1; then
+                    if ! git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" merge --ff-only FETCH_HEAD; then
                         echo "ERROR: Local history diverges from ${update_remote}/main. Resolve it before updating; no commits were discarded." >&2
                         return 1
                     fi
                 else
-                    if git -c safe.directory="$SCRIPT_DIR" show-ref --verify --quiet refs/heads/main \
-                        && ! git -c safe.directory="$SCRIPT_DIR" merge-base --is-ancestor refs/heads/main FETCH_HEAD; then
+                    if git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" show-ref --verify --quiet refs/heads/main \
+                        && ! git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" merge-base --is-ancestor refs/heads/main FETCH_HEAD; then
                         echo "ERROR: Local history diverges from ${update_remote}/main. Resolve it before updating; no commits were discarded." >&2
                         return 1
                     fi
-                    git -c safe.directory="$SCRIPT_DIR" checkout -B main FETCH_HEAD
+                    git -c core.hooksPath=/dev/null -c safe.directory="$SCRIPT_DIR" checkout -B main FETCH_HEAD
                 fi
                 verify_expected_commit "$SCRIPT_DIR" || return 1
                 export OMEN_POST_PULL=1
