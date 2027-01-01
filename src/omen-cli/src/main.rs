@@ -6,6 +6,7 @@ use clap::{Parser, Subcommand};
 mod commands;
 mod fetch;
 mod i18n;
+mod profile_recommendation;
 
 #[derive(Parser)]
 #[command(name = "omen-cli")]

@@ -58,6 +58,8 @@ pub enum PowerCommand {
     },
     /// Get current power profile and limits
     Info,
+    /// Recommend a profile from recent workload and AC status
+    Recommend,
 }
 
 fn print_gamemode_status(json: &str) {
@@ -211,6 +213,7 @@ pub async fn handle(cmd: &PowerCommand, conn: &Connection) -> Result<()> {
                 println!("{}", res);
             }
         }
+        PowerCommand::Recommend => crate::profile_recommendation::recommend(conn, &proxy).await?,
     }
 
     Ok(())

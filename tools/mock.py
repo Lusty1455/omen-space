@@ -69,6 +69,8 @@ def smoke_test(cli, env):
         (["fan", "set-mode", "bogus"], "Response: FAIL"),
         (["fan", "mode"], "Fan Mode: max"),
         (["power", "set-profile", "performance"], "Response: OK"),
+        (["power", "recommend"], "Recommended profile: power-saver"),
+        (["power", "info"], '"performance"'),
     ]:
         result = subprocess.check_output([cli, *command], env=env, text=True, timeout=10)
         if expected not in result:
