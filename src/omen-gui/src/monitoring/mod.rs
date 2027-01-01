@@ -1,5 +1,6 @@
 pub(crate) mod battery_history;
 mod charts;
+mod core_temps;
 mod drives_ui;
 mod net_apps_ui;
 mod net_chart;
@@ -1209,6 +1210,8 @@ pub fn build_monitor_page() -> gtk::Box {
             .hexpand(true)
             .build(),
     );
+    let core_temps = core_temps::build_core_temps_controller();
+    compute_hdr.append(&core_temps.button);
     compute_hdr.append(&metric_pill);
 
     page.append(&summary_strip);
@@ -1555,6 +1558,9 @@ pub fn build_monitor_page() -> gtk::Box {
         } else {
             gpu_panel.status_badge.set_visible(false);
         }
+
+        // Update per-core temperatures modal & button visibility
+        core_temps.update(&stats.cpu_core_temps);
 
         // Update 60s ring buffers
         cpu_panel.chart.push(HistorySample {

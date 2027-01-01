@@ -930,3 +930,89 @@ separator {
     font-weight: 700;
     color: alpha(@window_fg_color, 0.85);
 }
+
+/* ── Per-Core CPU Temperature Modal (Plan A visual style) ── */
+.os-core-open-btn {
+    font-size: 11.5px;
+    font-weight: 600;
+    padding: 4px 12px;
+    border-radius: 999px;
+}
+
+.os-core-spread {
+    font-size: 11.5px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.65);
+    font-feature-settings: "tnum" 1;
+}
+
+.os-core-group-title {
+    font-size: 11.5px;
+    font-weight: 700;
+    color: alpha(@window_fg_color, 0.72);
+}
+
+.os-core-group-hint {
+    font-size: 11px;
+    font-weight: 600;
+    color: alpha(@window_fg_color, 0.52);
+    font-feature-settings: "tnum" 1;
+}
+
+.os-c-tile {
+    padding: 9px 10px;
+    border-radius: 11px;
+    background-color: alpha(@window_fg_color, 0.035);
+    border: 1.5px solid alpha(@window_fg_color, 0.08);
+}
+
+.os-cd-row {
+    padding: 7px 10px;
+    border-radius: 9px;
+    background-color: alpha(@window_fg_color, 0.035);
+    border: 1px solid alpha(@window_fg_color, 0.08);
+}
+
+.os-c-tile-top {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 10.5px;
+    font-weight: 700;
+    color: alpha(@window_fg_color, 0.60);
+}
+
+.os-c-tile-val {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 16px;
+    font-weight: 800;
+    font-feature-settings: "tnum" 1;
+}
+
+.os-cd-temp {
+    font-family: "JetBrains Mono", monospace;
+    font-size: 12.5px;
+    font-weight: 700;
+    font-feature-settings: "tnum" 1;
+}
+
+progressbar.os-c-tile-bar > trough {
+    min-height: 5px;
+    border-radius: 999px;
+    background-color: alpha(@window_fg_color, 0.10);
+}
+
+progressbar.os-c-tile-bar > trough > progress {
+    min-height: 5px;
+    border-radius: 999px;
+}
+
+.os-t-cool { color: #38bdf8; }
+.os-t-ok   { color: #22c55e; }
+.os-t-warm { color: #f59e0b; }
+.os-t-hot  { color: #f97316; }
+.os-t-crit { color: #ef4444; }
+
+progressbar.os-f-cool > trough > progress { background-color: #38bdf8; }
+progressbar.os-f-ok   > trough > progress { background-color: #22c55e; }
+progressbar.os-f-warm > trough > progress { background-color: #f59e0b; }
+progressbar.os-f-hot  > trough > progress { background-color: #f97316; }
+progressbar.os-f-crit > trough > progress { background-color: #ef4444; }
