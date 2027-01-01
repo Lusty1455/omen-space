@@ -69,8 +69,6 @@ def smoke_test(cli, env):
         (["power", "set-profile", "performance"], "Response: OK"),
         (["power", "recommend"], "Recommended profile: power-saver"),
         (["power", "info"], '"performance"'),
-        (["power", "record", "--samples", "2"], "Recorded 1 power intervals"),
-        (["power", "history"], "Measured battery discharge"),
     ]:
         result = subprocess.check_output([cli, *command], env=env, text=True, timeout=10)
         if expected not in result:

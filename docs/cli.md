@@ -43,10 +43,6 @@ omen-cli power gamemode on
 # Get a read-only recommendation based on three live telemetry samples.
 omen-cli power recommend
 
-# Opt in to recording and summarize the completed intervals from the last 24 hours.
-omen-cli power record --samples 60
-omen-cli power history --hours 24
-
 # Set BIOS GPU MUX mode (hardware-supported modes only: hybrid | discrete | advanced | integrated)
 omen-cli power set-mux hybrid
 
@@ -64,12 +60,3 @@ omen-cli overlay toggle
 # Interactive TUI dashboard
 omen-cli
 ```
-
-Power history records only during `power record` and reads offline. It stores timestamped
-intervals in `$XDG_STATE_HOME/omen-space/power-history.jsonl` (default
-`~/.local/state/omen-space/power-history.jsonl`). Delete that file to clear history.
-The report shows energy in Wh, average watts, and recorded time separately for
-measured battery discharge and estimated system power. It excludes unavailable
-or partial readings, intervals across source changes, and gaps longer than ten seconds.
-The totals cover recorded intervals, so they do not represent wall-socket energy
-or consumption while recording is stopped.

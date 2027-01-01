@@ -4,7 +4,7 @@ use clap::{Parser, Subcommand};
 mod commands;
 mod fetch;
 mod i18n;
-mod power_insights;
+mod profile_recommendation;
 
 #[derive(Parser)]
 #[command(name = "omen-cli")]
@@ -74,12 +74,6 @@ async fn main() -> Result<()> {
     }
     if let Some(Commands::Compatibility { board: Some(id) }) = &cli.command {
         return commands::compatibility::show(id);
-    }
-    if let Some(Commands::Power {
-        cmd: commands::power::PowerCommand::History { hours },
-    }) = &cli.command
-    {
-        return power_insights::history(*hours);
     }
     let conn = if let Ok(sys_conn) = zbus::Connection::system().await {
         if let Ok(proxy) = omen_types::PlatformProxy::new(&sys_conn).await {
