@@ -1,3 +1,4 @@
+mod cpu_power;
 mod curves;
 mod hwmon;
 mod protection;
@@ -5,10 +6,11 @@ mod protection;
 mod regression_fan;
 
 use crate::notifier::DesktopNotifier;
+use cpu_power::CpuPower;
 use curves::{
-    curve_mode_delegates_to_firmware, curve_target_pct, default_auto_step_curve,
-    default_custom_curve, default_perf_step_curve, evaluate_step, parse_custom_curve,
-    select_cpu_temp_paths, smooth_temp_ema, AppliedDuty, AUTO_PEAK_HOLD_SECS,
+    auto_step_pct, curve_mode_delegates_to_firmware, curve_target_pct, default_custom_curve,
+    default_perf_step_curve, evaluate_step, parse_custom_curve, select_cpu_temp_paths,
+    smooth_temp_ema, AppliedDuty, AUTO_PEAK_HOLD_SECS,
 };
 use glob::glob;
 use hwmon::{
@@ -261,6 +263,7 @@ impl FanService {
         let mut ema_gpu_temp: Option<f64> = None;
         let mut applied = AppliedDuty::default();
         let mut thermal_tracker = ThermalMonitorTracker::new();
+        let mut cpu_power = CpuPower::default();
 
         loop {
             interval.tick().await;
@@ -282,6 +285,10 @@ impl FanService {
                     }
                 }
             }
+
+            let energy_uj = sysfs_read(cpu_power::ENERGY_COUNTER, -1).await;
+            let cpu_busy =
+                cpu_power.is_busy(u64::try_from(energy_uj).ok(), std::time::Instant::now());
 
             let (cpu_temp, gpu_temp) = Self::get_temps().await;
             let temp = cpu_temp.max(gpu_temp);
@@ -386,18 +393,7 @@ impl FanService {
                         let perf_curve = default_perf_step_curve();
                         evaluate_step(&perf_curve, smoothed_temp).round() as u32
                     } else {
-                        let auto_curve = default_auto_step_curve();
-                        if !is_fan_on {
-                            if smoothed_temp >= 52.0 {
-                                evaluate_step(&auto_curve, smoothed_temp).round() as u32
-                            } else {
-                                0
-                            }
-                        } else if smoothed_temp < 45.0 {
-                            0
-                        } else {
-                            (evaluate_step(&auto_curve, smoothed_temp).round() as u32).max(32)
-                        }
+                        auto_step_pct(smoothed_temp, is_fan_on, cpu_busy)
                     };
 
                     if desired_pct > state.last_auto_pct {

@@ -95,6 +95,16 @@ pub fn evaluate_step(points: &[CurvePoint], temp: f64) -> f64 {
     out
 }
 
+/// What Auto mode wants outside the Performance profile, in percent. 0 leaves the fans to the
+/// firmware. Not while the CPU is busy, because the firmware then cuts its power (see `cpu_power`).
+pub fn auto_step_pct(temp: f64, fans_on: bool, cpu_busy: bool) -> u32 {
+    let warm = temp >= if fans_on { 45.0 } else { 52.0 };
+    if !warm && !cpu_busy {
+        return 0;
+    }
+    (evaluate_step(&default_auto_step_curve(), temp).round() as u32).max(32)
+}
+
 /// Convert a percentage (0–100) to a PWM duty cycle value (0–255).
 pub fn pct_to_pwm(pct: u32) -> u32 {
     let pct = pct.clamp(0, 100);
@@ -399,6 +409,25 @@ pub fn update_advisory_thermal_warn_state(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn auto_goes_by_the_temperature_while_the_cpu_is_not_busy() {
+        // The fans come on at 52 °C and stay on down to 45 °C.
+        assert_eq!(auto_step_pct(51.9, false, false), 0);
+        assert_eq!(auto_step_pct(52.0, false, false), 32);
+        assert_eq!(auto_step_pct(45.0, true, false), 32);
+        assert_eq!(auto_step_pct(44.9, true, false), 0);
+        assert_eq!(auto_step_pct(64.0, false, false), 52);
+        assert_eq!(auto_step_pct(93.0, true, false), 100);
+    }
+
+    #[test]
+    fn auto_takes_the_fans_when_the_cpu_is_busy_but_still_cool() {
+        // Left to the firmware, a busy CPU is held at 34 W and never gets to 52 °C.
+        assert_eq!(auto_step_pct(48.0, false, true), 32);
+        assert_eq!(auto_step_pct(40.0, true, true), 32);
+        assert_eq!(auto_step_pct(64.0, false, true), 52);
+    }
 
     #[test]
     fn custom_curve_accepts_reset_and_normalizes_legacy_order() {
