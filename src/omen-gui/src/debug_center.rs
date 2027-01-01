@@ -353,6 +353,25 @@ fn build_daemon_status_controls() -> gtk::Box {
     controls
 }
 
+fn cpu_telemetry_text(stats: &SystemStats) -> String {
+    format!(
+        "Temperature: {}°C | Power: {:.1} W | Usage: {:.0}%",
+        stats.cpu_temp,
+        stats.cpu_pwr,
+        stats.cpu_load * 100.0
+    )
+}
+
+fn gpu_telemetry_text(stats: &SystemStats) -> String {
+    format!(
+        "Temperature: {}°C | Power: {:.1} W | Usage: {:.0}% | State: {}",
+        stats.gpu_temp,
+        stats.gpu_pwr,
+        stats.gpu_load * 100.0,
+        stats.gpu_sample_state.label()
+    )
+}
+
 pub fn build_embedded(window: &gtk::ApplicationWindow) -> gtk::Box {
     let root_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
@@ -618,16 +637,8 @@ pub fn build_embedded(window: &gtk::ApplicationWindow) -> gtk::Box {
     let bat_row_c = battery_telem_row.clone();
 
     daemon_client::subscribe_telemetry(move |stats: SystemStats| {
-        cpu_row_c.set_subtitle(&format!(
-            "Temperature: {}°C | Power: {:.1} W | Usage: {:.0}%",
-            stats.cpu_temp, stats.cpu_pwr, stats.cpu_load
-        ));
-
-        let gpu_state = stats.gpu_sample_state.label();
-        gpu_row_c.set_subtitle(&format!(
-            "Temperature: {}°C | Power: {:.1} W | Usage: {:.0}% | State: {}",
-            stats.gpu_temp, stats.gpu_pwr, stats.gpu_load, gpu_state
-        ));
+        cpu_row_c.set_subtitle(&cpu_telemetry_text(&stats));
+        gpu_row_c.set_subtitle(&gpu_telemetry_text(&stats));
 
         fan_row_c.set_subtitle(&format!(
             "Fan 1: {} RPM | Fan 2: {} RPM (Max: {} RPM)",
@@ -1215,5 +1226,27 @@ mod process_tests {
         let url = super::build_github_issue_url("Full Dump (8A4C)", &long_report, 7000);
         assert!(url.len() <= 7000, "URL len {} exceeded 7000", url.len());
         assert!(url.contains("Truncated"));
+    }
+
+    #[test]
+    fn telemetry_rows_show_load_as_a_percentage() {
+        let stats = super::SystemStats {
+            cpu_temp: 61,
+            cpu_pwr: 45.0,
+            cpu_load: 0.42,
+            gpu_temp: 55,
+            gpu_pwr: 80.0,
+            gpu_load: 0.87,
+            gpu_sample_state: omen_types::GpuSampleState::Active,
+            ..Default::default()
+        };
+        assert_eq!(
+            super::cpu_telemetry_text(&stats),
+            "Temperature: 61°C | Power: 45.0 W | Usage: 42%"
+        );
+        assert_eq!(
+            super::gpu_telemetry_text(&stats),
+            "Temperature: 55°C | Power: 80.0 W | Usage: 87% | State: Active (sampled)"
+        );
     }
 }

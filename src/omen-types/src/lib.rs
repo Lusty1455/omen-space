@@ -101,6 +101,7 @@ impl GpuSampleState {
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct SystemStats {
     pub cpu_temp: i32,
+    /// 0.0 to 1.0, not a percentage.
     pub cpu_load: f64,
     pub cpu_pwr: f64,
     /// Average current CPU core frequency in MHz, `None` when the kernel
@@ -112,6 +113,7 @@ pub struct SystemStats {
     pub fan1_rpm: i32,
     pub fan2_rpm: i32,
     pub gpu_temp: i32,
+    /// 0.0 to 1.0, not a percentage.
     pub gpu_load: f64,
     pub gpu_pwr: f64,
     #[serde(default)]
