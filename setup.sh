@@ -420,7 +420,7 @@ rustc_version_meets_min() {
     local major minor
     major=$(echo "$ver" | cut -d. -f1)
     minor=$(echo "$ver" | cut -d. -f2)
-    [[ -n "$major" && -n "$minor" ]] || return 1
+    [[ "$major" =~ ^[0-9]+$ && "$minor" =~ ^[0-9]+$ ]] || return 1
     if [[ "$major" -gt 1 ]] || { [[ "$major" -eq 1 ]] && [[ "$minor" -ge 85 ]]; }; then
         return 0
     fi
@@ -463,13 +463,24 @@ do_build() {
         && ! is_root_trusted_repo "$SCRIPT_DIR"; then
         local user_cargo_home="$user_home/.cargo"
         local user_rustup_home="$user_home/.rustup"
+        local user_build_env=(
+            "CARGO_HOME=$user_cargo_home"
+            "RUSTUP_HOME=$user_rustup_home"
+            "PATH=$user_cargo_home/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+        )
+        local env_var
+        for env_var in HTTP_PROXY HTTPS_PROXY ALL_PROXY NO_PROXY http_proxy https_proxy all_proxy no_proxy PKG_CONFIG_PATH; do
+            if [[ -n "${!env_var:-}" ]]; then
+                user_build_env+=("$env_var=${!env_var}")
+            fi
+        done
         local user_rustc_ver=""
         user_rustc_ver=$(run_as_install_user env CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
             "$user_home/.cargo/bin/rustc" --version 2>/dev/null | awk '{print $2}' || true)
         if ! rustc_version_meets_min "$user_rustc_ver"; then
             if [[ -x "$user_home/.cargo/bin/rustup" ]]; then
                 echo "Updating Rust toolchain for $SUDO_USER to stable (>= 1.85)..."
-                (cd "$user_home" && run_as_install_user env CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
+                (cd "$user_home" && run_as_install_user env "${user_build_env[@]}" \
                     "$user_home/.cargo/bin/rustup" update stable) || true
             fi
             user_rustc_ver=$(run_as_install_user env CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
@@ -477,19 +488,17 @@ do_build() {
         fi
         if rustc_version_meets_min "$user_rustc_ver"; then
             echo "Using Rust toolchain from $user_home/.cargo/bin as $SUDO_USER..."
-            (cd "$SCRIPT_DIR" && run_as_install_user env \
-                CARGO_HOME="$user_cargo_home" \
-                RUSTUP_HOME="$user_rustup_home" \
-                PATH="$user_cargo_home/bin:/usr/local/bin:/usr/bin:/bin" \
+            (cd "$SCRIPT_DIR" && run_as_install_user env "${user_build_env[@]}" \
                 cargo build --release)
             return 0
         fi
     fi
 
     # 2. Check root's ~/.cargo/bin or system PATH
+    unset RUSTC_WRAPPER RUSTC_WORKSPACE_WRAPPER CARGO_BUILD_RUSTC_WRAPPER CARGO_TARGET_DIR
     export CARGO_HOME=/root/.cargo
     export RUSTUP_HOME=/root/.rustup
-    export PATH="/root/.cargo/bin:$PATH"
+    export PATH="/root/.cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
 
     if ! command -v cargo &> /dev/null; then
         echo "cargo is not installed. Installing Rust via rustup automatically..."

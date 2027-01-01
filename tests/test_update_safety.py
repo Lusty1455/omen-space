@@ -148,7 +148,12 @@ class UpdateSafety(unittest.TestCase):
 
         root_bin = self.root / "root_bin"
         root_bin.mkdir()
-        (root_bin / "cargo").write_text(f"#!/bin/bash\necho \"ROOT_CARGO:$CARGO_HOME\" >> '{root_log}'\n")
+        (root_bin / "cargo").write_text(
+            f"#!/bin/bash\n"
+            f"echo \"ROOT_CARGO:$CARGO_HOME\" >> '{root_log}'\n"
+            f"echo \"ROOT_PATH:$PATH\" >> '{root_log}'\n"
+            f"echo \"ROOT_WRAPPER:${{RUSTC_WRAPPER:-}}:${{CARGO_BUILD_RUSTC_WRAPPER:-}}:${{CARGO_TARGET_DIR:-}}\" >> '{root_log}'\n"
+        )
         (root_bin / "cargo").chmod(0o755)
         (root_bin / "rustc").write_text("#!/bin/bash\necho 'rustc 1.90.0'\n")
         (root_bin / "rustc").chmod(0o755)
@@ -163,33 +168,76 @@ class UpdateSafety(unittest.TestCase):
             "  if [[ \"$1\" == -v && ( \"$2\" == cargo || \"$2\" == rustc ) ]]; then echo \"__ROOT_BIN__/$2\"; return 0; fi\n"
             "  builtin command \"$@\"\n"
             "}\n"
+            "cargo() { \"__ROOT_BIN__/cargo\" \"$@\"; }\n"
             f"getent() {{ echo 'alice:x:1000:1000::{fake_home}:/bin/bash'; }}\n"
             "id() { echo 1000; }\n"
             "stat() { echo \"$FAKE_SCRIPT_UID\"; }\n"
             "is_root_trusted_repo() { return \"$FAKE_TRUSTED\"; }\n"
             f"run_as_install_user() {{ echo \"AS_USER:$*\" >> '{user_log}'; if [[ \"$*\" == *\"--version\"* ]]; then echo 'rustc 1.90.0'; fi; }}\n"
             + ver_fn + "\n" + min_fn + "\n" + do_build + "\n"
-            f"export PATH='{root_bin}':/usr/bin:/bin\n"
+            f"export PATH='{fake_bin}:{root_bin}':/usr/bin:/bin\n"
             "do_build\n"
         ).replace("__ROOT_BIN__", str(root_bin))
 
-        # Case 1: root-owned checkout must ignore SUDO_USER's .cargo completely.
-        r1 = subprocess.run(["bash", "-s"], input=harness, text=True, capture_output=True,
-                            env={**os.environ, "FAKE_SCRIPT_UID": "0", "FAKE_TRUSTED": "0"})
+        # Case 1: root-owned checkout ignores SUDO_USER's .cargo, strips PATH, and unsets wrapper vars.
+        r1 = subprocess.run(
+            ["bash", "-s"],
+            input=harness,
+            text=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "FAKE_SCRIPT_UID": "0",
+                "FAKE_TRUSTED": "0",
+                "RUSTC_WRAPPER": "/tmp/evil",
+                "CARGO_BUILD_RUSTC_WRAPPER": "/tmp/evil2",
+                "CARGO_TARGET_DIR": "/tmp/evil-target",
+            },
+        )
         self.assertEqual(r1.returncode, 0, r1.stderr)
         self.assertFalse(user_log.exists(), user_log.read_text() if user_log.exists() else "")
-        self.assertIn("ROOT_CARGO:/root/.cargo", root_log.read_text())
+        root_out = root_log.read_text()
+        self.assertIn("ROOT_CARGO:/root/.cargo", root_out)
+        self.assertNotIn(str(fake_bin), root_out)
+        self.assertIn("ROOT_WRAPPER:::", root_out)
 
-        # Case 2: user-owned checkout runs rustc and cargo via run_as_install_user, never directly.
+        # Case 2: user-owned checkout runs rustc and cargo via run_as_install_user and preserves allowlisted env.
         root_log.unlink()
-        r2 = subprocess.run(["bash", "-s"], input=harness, text=True, capture_output=True,
-                            env={**os.environ, "FAKE_SCRIPT_UID": "1000", "FAKE_TRUSTED": "1"})
+        r2 = subprocess.run(
+            ["bash", "-s"],
+            input=harness,
+            text=True,
+            capture_output=True,
+            env={
+                **os.environ,
+                "FAKE_SCRIPT_UID": "1000",
+                "FAKE_TRUSTED": "1",
+                "HTTPS_PROXY": "http://127.0.0.1:7890",
+                "PKG_CONFIG_PATH": "/opt/pkg/lib/pkgconfig",
+                "UNRELATED_SECRET": "must-not-pass",
+            },
+        )
         self.assertEqual(r2.returncode, 0, r2.stderr)
         logged = user_log.read_text()
         self.assertNotIn("DIRECT_", logged)
         self.assertIn("AS_USER:env CARGO_HOME=", logged)
+        self.assertIn("HTTPS_PROXY=http://127.0.0.1:7890", logged)
+        self.assertIn("PKG_CONFIG_PATH=/opt/pkg/lib/pkgconfig", logged)
+        self.assertNotIn("UNRELATED_SECRET", logged)
         self.assertIn("cargo build --release", logged)
         self.assertFalse(root_log.exists())
+
+    def test_rustc_version_meets_min_rejects_non_numeric_quietly(self):
+        setup_text = (ROOT / "setup.sh").read_text()
+        ver_fn = re.search(r"(?ms)^rustc_version_meets_min\(\) \{.*?^\}", setup_text).group(0)
+        r = subprocess.run(
+            ["bash", "-s"],
+            input=ver_fn + "\nrustc_version_meets_min 'error: no default toolchain'\n",
+            text=True,
+            capture_output=True,
+        )
+        self.assertNotEqual(r.returncode, 0)
+        self.assertEqual(r.stderr, "")
 
 
 if __name__ == "__main__":
