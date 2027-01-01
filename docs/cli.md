@@ -40,6 +40,9 @@ omen-cli power set-profile performance
 omen-cli power system-sync on
 omen-cli power gamemode on
 
+# Get a read-only recommendation based on three live telemetry samples.
+omen-cli power recommend
+
 # Set BIOS GPU MUX mode (hardware-supported modes only: hybrid | discrete | advanced | integrated)
 omen-cli power set-mux hybrid
 
