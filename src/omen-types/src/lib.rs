@@ -98,6 +98,30 @@ impl GpuSampleState {
     }
 }
 
+/// Kind of CPU core or chiplet reported in [`SystemStats::cpu_core_temps`].
+#[derive(Default, Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CoreKind {
+    #[default]
+    Core,
+    Performance,
+    Efficiency,
+    LowPower,
+    Chiplet,
+}
+
+/// Instantaneous temperature reading for a single CPU core or AMD chiplet.
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CoreTemp {
+    /// Kernel sensor label, for example `"Core 4"` on Intel or `"Tccd1"` on AMD.
+    pub label: String,
+    #[serde(default)]
+    pub kind: CoreKind,
+    /// Temperature in °C, or `None` while the sensor has no reading
+    /// (for example, core parked or below the kernel's reporting floor).
+    pub temp_c: Option<i32>,
+}
+
 #[derive(Default, Debug, Clone, Serialize, Deserialize)]
 pub struct SystemStats {
     pub cpu_temp: i32,
@@ -150,6 +174,10 @@ pub struct SystemStats {
     /// Physical network adapters and latency. `None` from daemons that predate it.
     #[serde(default)]
     pub network: Option<NetworkTelemetry>,
+    /// Per-core (Intel `coretemp`) or per-chiplet (AMD `k10temp`/`zenpower`)
+    /// temperatures for display only. Fan curves stay on `cpu_temp`.
+    #[serde(default)]
+    pub cpu_core_temps: Vec<CoreTemp>,
 }
 
 /// Network adapters and latency, sampled with the rest of the telemetry.

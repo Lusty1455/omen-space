@@ -1,6 +1,6 @@
 //! Development-only D-Bus service. Launch with tools/mock.py.
 use anyhow::{ensure, Result};
-use omen_types::{BatteryStatus, BatteryTelemetry, HardwareSpecs, SystemStats};
+use omen_types::{BatteryStatus, BatteryTelemetry, CoreKind, CoreTemp, HardwareSpecs, SystemStats};
 use serde_json::json;
 use std::{env, sync::Arc, time::Duration};
 use tokio::sync::Mutex;
@@ -60,6 +60,41 @@ impl Machine {
                 cycle_count: Some(128),
                 ..Default::default()
             }),
+            cpu_core_temps: {
+                let base = 39 + (load / 2.0) as i32;
+                vec![
+                    CoreTemp {
+                        label: "Core 0".into(),
+                        kind: CoreKind::Performance,
+                        temp_c: Some(base - 4),
+                    },
+                    CoreTemp {
+                        label: "Core 1".into(),
+                        kind: CoreKind::Performance,
+                        temp_c: Some(base + 5),
+                    },
+                    CoreTemp {
+                        label: "Core 2".into(),
+                        kind: CoreKind::Performance,
+                        temp_c: Some(base - 1),
+                    },
+                    CoreTemp {
+                        label: "Core 3".into(),
+                        kind: CoreKind::Performance,
+                        temp_c: None,
+                    },
+                    CoreTemp {
+                        label: "Core 4".into(),
+                        kind: CoreKind::Efficiency,
+                        temp_c: Some(base - 7),
+                    },
+                    CoreTemp {
+                        label: "Core 5".into(),
+                        kind: CoreKind::Efficiency,
+                        temp_c: Some(base - 6),
+                    },
+                ]
+            },
             ..Default::default()
         }
     }
