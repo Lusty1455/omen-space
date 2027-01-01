@@ -415,11 +415,9 @@ collect_tray_env() {
     fi
 }
 
-rustc_meets_min_version() {
-    local rustc_bin="$1"
-    [[ -x "$rustc_bin" ]] || return 1
-    local ver major minor
-    ver=$("$rustc_bin" --version 2>/dev/null | awk '{print $2}')
+rustc_version_meets_min() {
+    local ver="$1"
+    local major minor
     major=$(echo "$ver" | cut -d. -f1)
     minor=$(echo "$ver" | cut -d. -f2)
     [[ -n "$major" && -n "$minor" ]] || return 1
@@ -427,6 +425,14 @@ rustc_meets_min_version() {
         return 0
     fi
     return 1
+}
+
+rustc_meets_min_version() {
+    local rustc_bin="$1"
+    [[ -x "$rustc_bin" ]] || return 1
+    local ver
+    ver=$("$rustc_bin" --version 2>/dev/null | awk '{print $2}')
+    rustc_version_meets_min "$ver"
 }
 
 do_build() {
@@ -443,29 +449,39 @@ do_build() {
             "$SCRIPT_DIR/src/omen-space-daemon/Cargo.toml" || true
     fi
 
-    local user_home=""
+    local user_home="" sudo_uid="" script_uid=""
     if [[ -n "${SUDO_USER:-}" && "$SUDO_USER" != "root" ]]; then
         user_home=$(getent passwd "$SUDO_USER" 2>/dev/null | cut -d: -f6 || true)
+        sudo_uid=$(id -u "$SUDO_USER" 2>/dev/null || true)
+        script_uid=$(stat -c %u "$SCRIPT_DIR" 2>/dev/null || true)
     fi
 
-    # 1. Prefer SUDO_USER's rustup toolchain if present
-    if [[ -n "$user_home" && -x "$user_home/.cargo/bin/cargo" ]]; then
+    # 1. Build as SUDO_USER only when the checkout belongs to SUDO_USER and is
+    # not root-trusted. Never run a user-owned rustc/cargo or load a user-writable
+    # CARGO_HOME as root (config.toml rustc-wrapper executes arbitrary code).
+    if [[ -n "$user_home" && -n "$sudo_uid" && "$script_uid" == "$sudo_uid" && -x "$user_home/.cargo/bin/cargo" ]] \
+        && ! is_root_trusted_repo "$SCRIPT_DIR"; then
         local user_cargo_home="$user_home/.cargo"
         local user_rustup_home="$user_home/.rustup"
-        if ! CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
-            rustc_meets_min_version "$user_home/.cargo/bin/rustc"; then
+        local user_rustc_ver=""
+        user_rustc_ver=$(run_as_install_user env CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
+            "$user_home/.cargo/bin/rustc" --version 2>/dev/null | awk '{print $2}' || true)
+        if ! rustc_version_meets_min "$user_rustc_ver"; then
             if [[ -x "$user_home/.cargo/bin/rustup" ]]; then
                 echo "Updating Rust toolchain for $SUDO_USER to stable (>= 1.85)..."
-                (cd "$user_home" && run_as_install_user "$user_home/.cargo/bin/rustup" update stable) || true
+                (cd "$user_home" && run_as_install_user env CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
+                    "$user_home/.cargo/bin/rustup" update stable) || true
             fi
+            user_rustc_ver=$(run_as_install_user env CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
+                "$user_home/.cargo/bin/rustc" --version 2>/dev/null | awk '{print $2}' || true)
         fi
-        if CARGO_HOME="$user_cargo_home" RUSTUP_HOME="$user_rustup_home" \
-            rustc_meets_min_version "$user_home/.cargo/bin/rustc"; then
-            echo "Using Rust toolchain from $user_home/.cargo/bin (user: $SUDO_USER)..."
-            export CARGO_HOME="$user_cargo_home"
-            export RUSTUP_HOME="$user_rustup_home"
-            export PATH="$user_home/.cargo/bin:$PATH"
-            cargo build --release
+        if rustc_version_meets_min "$user_rustc_ver"; then
+            echo "Using Rust toolchain from $user_home/.cargo/bin as $SUDO_USER..."
+            (cd "$SCRIPT_DIR" && run_as_install_user env \
+                CARGO_HOME="$user_cargo_home" \
+                RUSTUP_HOME="$user_rustup_home" \
+                PATH="$user_cargo_home/bin:/usr/local/bin:/usr/bin:/bin" \
+                cargo build --release)
             return 0
         fi
     fi

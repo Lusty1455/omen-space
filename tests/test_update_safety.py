@@ -130,6 +130,67 @@ class UpdateSafety(unittest.TestCase):
         self.assertIn("diverges", result.stderr)
         self.assertEqual(git(self.work, "rev-parse", "HEAD"), head)
 
+    def test_do_build_isolates_user_cargo_home(self):
+        setup_text = (ROOT / "setup.sh").read_text()
+        ver_fn = re.search(r"(?ms)^rustc_version_meets_min\(\) \{.*?^\}", setup_text).group(0)
+        min_fn = re.search(r"(?ms)^rustc_meets_min_version\(\) \{.*?^\}", setup_text).group(0)
+        do_build = re.search(r"(?ms)^do_build\(\) \{.*?^\}", setup_text).group(0)
+
+        fake_home = self.root / "user_home"
+        fake_bin = fake_home / ".cargo/bin"
+        fake_bin.mkdir(parents=True)
+        user_log = self.root / "user_log"
+        root_log = self.root / "root_log"
+        for name in ("cargo", "rustc"):
+            p = fake_bin / name
+            p.write_text(f"#!/bin/bash\necho \"DIRECT_{name}\" >> '{user_log}'\necho 'rustc 1.90.0'\n")
+            p.chmod(0o755)
+
+        root_bin = self.root / "root_bin"
+        root_bin.mkdir()
+        (root_bin / "cargo").write_text(f"#!/bin/bash\necho \"ROOT_CARGO:$CARGO_HOME\" >> '{root_log}'\n")
+        (root_bin / "cargo").chmod(0o755)
+        (root_bin / "rustc").write_text("#!/bin/bash\necho 'rustc 1.90.0'\n")
+        (root_bin / "rustc").chmod(0o755)
+
+        harness = (
+            "set -euo pipefail\n"
+            f"SCRIPT_DIR='{self.work}'\n"
+            "SUDO_USER=alice\n"
+            "emit_step() { :; }\n"
+            "command() {\n"
+            "  if [[ \"$1\" == -v && \"$2\" == zypper ]]; then return 1; fi\n"
+            "  if [[ \"$1\" == -v && ( \"$2\" == cargo || \"$2\" == rustc ) ]]; then echo \"__ROOT_BIN__/$2\"; return 0; fi\n"
+            "  builtin command \"$@\"\n"
+            "}\n"
+            f"getent() {{ echo 'alice:x:1000:1000::{fake_home}:/bin/bash'; }}\n"
+            "id() { echo 1000; }\n"
+            "stat() { echo \"$FAKE_SCRIPT_UID\"; }\n"
+            "is_root_trusted_repo() { return \"$FAKE_TRUSTED\"; }\n"
+            f"run_as_install_user() {{ echo \"AS_USER:$*\" >> '{user_log}'; if [[ \"$*\" == *\"--version\"* ]]; then echo 'rustc 1.90.0'; fi; }}\n"
+            + ver_fn + "\n" + min_fn + "\n" + do_build + "\n"
+            f"export PATH='{root_bin}':/usr/bin:/bin\n"
+            "do_build\n"
+        ).replace("__ROOT_BIN__", str(root_bin))
+
+        # Case 1: root-owned checkout must ignore SUDO_USER's .cargo completely.
+        r1 = subprocess.run(["bash", "-s"], input=harness, text=True, capture_output=True,
+                            env={**os.environ, "FAKE_SCRIPT_UID": "0", "FAKE_TRUSTED": "0"})
+        self.assertEqual(r1.returncode, 0, r1.stderr)
+        self.assertFalse(user_log.exists(), user_log.read_text() if user_log.exists() else "")
+        self.assertIn("ROOT_CARGO:/root/.cargo", root_log.read_text())
+
+        # Case 2: user-owned checkout runs rustc and cargo via run_as_install_user, never directly.
+        root_log.unlink()
+        r2 = subprocess.run(["bash", "-s"], input=harness, text=True, capture_output=True,
+                            env={**os.environ, "FAKE_SCRIPT_UID": "1000", "FAKE_TRUSTED": "1"})
+        self.assertEqual(r2.returncode, 0, r2.stderr)
+        logged = user_log.read_text()
+        self.assertNotIn("DIRECT_", logged)
+        self.assertIn("AS_USER:env CARGO_HOME=", logged)
+        self.assertIn("cargo build --release", logged)
+        self.assertFalse(root_log.exists())
+
 
 if __name__ == "__main__":
     unittest.main()
