@@ -48,6 +48,18 @@ pub enum PowerCommand {
     },
     /// Get current power profile and limits
     Info,
+    /// Recommend a profile from recent workload and AC status
+    Recommend,
+    /// Record system power locally for a fixed number of telemetry samples
+    Record {
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(2..=1200))]
+        samples: u32,
+    },
+    /// Summarize locally recorded power and energy
+    History {
+        #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u32).range(1..=8760))]
+        hours: u32,
+    },
 }
 
 fn print_gamemode_status(json: &str) {
@@ -199,6 +211,9 @@ pub async fn handle(cmd: &PowerCommand, conn: &Connection) -> Result<()> {
                 println!("{}", res);
             }
         }
+        PowerCommand::Recommend => crate::power_insights::recommend(conn, &proxy).await?,
+        PowerCommand::Record { samples } => crate::power_insights::record(conn, *samples).await?,
+        PowerCommand::History { .. } => unreachable!("handled before connecting"),
     }
 
     Ok(())
