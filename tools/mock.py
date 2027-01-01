@@ -60,6 +60,8 @@ def seed_history(directory):
 def smoke_test(cli, env):
     for command, expected in [
         (["battery"], "92.5%"),
+        (["power", "record", "--samples", "2"], "Recorded 1 power intervals"),
+        (["power", "history"], "Measured battery discharge"),
         (["fan", "mode"], "Fan Mode: auto"),
         (["fan", "set-mode", "max"], "Response: OK"),
         (["fan", "mode"], "Fan Mode: max"),
