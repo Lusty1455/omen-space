@@ -8,6 +8,16 @@ use zbus::Connection;
 pub enum PowerCommand {
     /// Set power profile (power-saver, balanced, performance)
     SetProfile { profile: String },
+    /// Record system power locally for a fixed number of telemetry samples
+    Record {
+        #[arg(long, default_value_t = 60, value_parser = clap::value_parser!(u32).range(2..=1200))]
+        samples: u32,
+    },
+    /// Summarize locally recorded power and energy
+    History {
+        #[arg(long, default_value_t = 24, value_parser = clap::value_parser!(u32).range(1..=8760))]
+        hours: u32,
+    },
     /// Set CPU power limits PL1 & PL2 in Watts
     SetLimits {
         #[arg(long)]
@@ -182,6 +192,8 @@ pub async fn handle(cmd: &PowerCommand, conn: &Connection) -> Result<()> {
             }
             print_gamemode_status(&ap.get_game_mode_trigger().await?);
         }
+        PowerCommand::Record { samples } => crate::power_history::record(conn, *samples).await?,
+        PowerCommand::History { .. } => unreachable!("handled before connecting"),
         PowerCommand::Info => {
             let res = proxy.get_power_profile().await?;
             if let Ok(json) = serde_json::from_str::<serde_json::Value>(&res) {
