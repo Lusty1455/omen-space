@@ -7,7 +7,6 @@
 use gtk::glib;
 use gtk::prelude::*;
 use libadwaita as adw;
-use libadwaita::prelude::AdwWindowExt;
 use omen_types::{CoreKind, CoreTemp};
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -134,7 +133,7 @@ struct ModalRenderState {
 
 pub(super) struct CoreTempsController {
     pub button: gtk::Button,
-    window: adw::Window,
+    window: gtk::Window,
     subtitle: gtk::Label,
     body: gtk::Box,
     view_mode: Cell<ViewMode>,
@@ -151,23 +150,26 @@ pub(super) fn build_core_temps_controller() -> Rc<CoreTempsController> {
         .visible(false)
         .build();
 
-    let window = adw::Window::builder()
+    // Use gtk::Window + add_css_class (never builder.css_classes on a Window,
+    // which replaces GTK's default .background class and makes the body transparent).
+    let window = gtk::Window::builder()
         .title(i18n::t("mon_core_temps_title"))
         .default_width(680)
         .default_height(460)
         .modal(true)
         .hide_on_close(true)
-        .css_classes(["os-core-modal"])
         .build();
+    window.add_css_class("os-core-modal");
+
+    let header_bar = adw::HeaderBar::new();
+    let toolbar_view = adw::ToolbarView::new();
+    toolbar_view.add_top_bar(&header_bar);
 
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .build();
 
-    let header_bar = adw::HeaderBar::new();
-    root.append(&header_bar);
-
-    // Top modal toolbar: title + neutral min–max/hottest/ΔT subtitle + Tiles | Bars toggle
+    // Single-line modal toolbar: neutral min–max/hottest/ΔT readout + Tiles | Bars toggle
     let toolbar = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
         .spacing(12)
@@ -177,25 +179,14 @@ pub(super) fn build_core_temps_controller() -> Rc<CoreTempsController> {
         .margin_bottom(10)
         .build();
 
-    let title_col = gtk::Box::builder()
-        .orientation(gtk::Orientation::Vertical)
-        .spacing(2)
-        .hexpand(true)
-        .build();
-    title_col.append(
-        &gtk::Label::builder()
-            .label(i18n::t("mon_core_temps_title"))
-            .css_classes(["os-panel-title"])
-            .halign(gtk::Align::Start)
-            .build(),
-    );
     let subtitle = gtk::Label::builder()
         .label("──")
         .css_classes(["os-core-spread"])
         .halign(gtk::Align::Start)
+        .valign(gtk::Align::Center)
+        .hexpand(true)
         .build();
-    title_col.append(&subtitle);
-    toolbar.append(&title_col);
+    toolbar.append(&subtitle);
 
     let mode_box = gtk::Box::builder()
         .orientation(gtk::Orientation::Horizontal)
@@ -234,7 +225,8 @@ pub(super) fn build_core_temps_controller() -> Rc<CoreTempsController> {
         .build();
     root.append(&scroll);
 
-    window.set_content(Some(&root));
+    toolbar_view.set_content(Some(&root));
+    window.set_child(Some(&toolbar_view));
 
     let controller = Rc::new(CoreTempsController {
         button,

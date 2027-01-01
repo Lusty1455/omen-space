@@ -932,6 +932,11 @@ separator {
 }
 
 /* ── Per-Core CPU Temperature Modal (Plan A visual style) ── */
+window.os-core-modal {
+    background-color: @window_bg_color;
+    color: @window_fg_color;
+}
+
 .os-core-open-btn {
     font-size: 11.5px;
     font-weight: 600;
@@ -1005,11 +1010,11 @@ progressbar.os-c-tile-bar > trough > progress {
     border-radius: 999px;
 }
 
-.os-t-cool { color: #38bdf8; }
-.os-t-ok   { color: #22c55e; }
-.os-t-warm { color: #f59e0b; }
-.os-t-hot  { color: #f97316; }
-.os-t-crit { color: #ef4444; }
+.os-t-cool { color: #0284c7; }
+.os-t-ok   { color: #16a34a; }
+.os-t-warm { color: #d97706; }
+.os-t-hot  { color: #ea580c; }
+.os-t-crit { color: #dc2626; }
 
 progressbar.os-f-cool > trough > progress { background-color: #38bdf8; }
 progressbar.os-f-ok   > trough > progress { background-color: #22c55e; }
