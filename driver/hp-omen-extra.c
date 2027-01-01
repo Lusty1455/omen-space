@@ -86,8 +86,32 @@ struct bios_return {
 	u32 return_code;
 };
 
+extern struct mutex hp_wmi_mutex;
+
 static DEFINE_MUTEX(hp_omen_wmi_lock);
+static struct mutex *hp_omen_shared_wmi_mutex;
 static struct workqueue_struct *hp_omen_rgb_wq;
+
+static void hp_omen_acquire_wmi_mutex(void)
+{
+#ifdef CONFIG_MODULES
+	hp_omen_shared_wmi_mutex = symbol_get(hp_wmi_mutex);
+	if (hp_omen_shared_wmi_mutex)
+		pr_info("serializing WMI calls with hp-wmi hp_wmi_mutex\n");
+	else
+		pr_info("hp_wmi_mutex unavailable; falling back to local WMI mutex\n");
+#endif
+}
+
+static void hp_omen_release_wmi_mutex(void)
+{
+#ifdef CONFIG_MODULES
+	if (hp_omen_shared_wmi_mutex) {
+		symbol_put(hp_wmi_mutex);
+		hp_omen_shared_wmi_mutex = NULL;
+	}
+#endif
+}
 
 static int hp_omen_encode_outsize(int outsize)
 {
@@ -106,7 +130,9 @@ static int hp_omen_encode_outsize(int outsize)
 
 /*
  * Invoke the HP BIOS WMI method directly.  hp-wmi keeps ownership of the WMI
- * GUID, but the firmware interface is shared and serialized by hp_omen_wmi_lock.
+ * GUID; acquire its exported hp_wmi_mutex via symbol_get() when available so
+ * cross-module calls stay serialized, falling back to hp_omen_wmi_lock when
+ * running alongside an in-tree hp-wmi without that export.
  */
 static int hp_omen_query(int commandtype, u32 command,
 			 void *buffer, int insize, int outsize)
@@ -114,6 +140,8 @@ static int hp_omen_query(int commandtype, u32 command,
 	struct acpi_buffer input, output = { ACPI_ALLOCATE_BUFFER, NULL };
 	struct bios_args *args;
 	struct bios_return *bios_return;
+	struct mutex *wmi_lock = hp_omen_shared_wmi_mutex ?
+				 hp_omen_shared_wmi_mutex : &hp_omen_wmi_lock;
 	union acpi_object *obj;
 	acpi_status status;
 	int method_id, actual_insize, ret = 0;
@@ -141,10 +169,10 @@ static int hp_omen_query(int commandtype, u32 command,
 	input.length = args_size;
 	input.pointer = args;
 
-	mutex_lock(&hp_omen_wmi_lock);
+	mutex_lock(wmi_lock);
 	status = wmi_evaluate_method(HPWMI_BIOS_GUID, 0, method_id,
 				     &input, &output);
-	mutex_unlock(&hp_omen_wmi_lock);
+	mutex_unlock(wmi_lock);
 	if (ACPI_FAILURE(status)) {
 		pr_debug("WMI cmd 0x%x type 0x%x failed: %s\n",
 			 command, commandtype, acpi_format_exception(status));
@@ -955,6 +983,8 @@ static int __init hp_omen_extra_init(void)
 	if (!hp_omen_rgb_wq)
 		return -ENOMEM;
 
+	hp_omen_acquire_wmi_mutex();
+
 	pdev = platform_device_alloc("hp-omen-extra", PLATFORM_DEVID_NONE);
 	if (!pdev) {
 		ret = -ENOMEM;
@@ -1015,6 +1045,7 @@ static int __init hp_omen_extra_init(void)
 err_destroy_wq:
 	destroy_workqueue(hp_omen_rgb_wq);
 	hp_omen_rgb_wq = NULL;
+	hp_omen_release_wmi_mutex();
 	return ret;
 }
 
@@ -1027,6 +1058,7 @@ static void __exit hp_omen_extra_exit(void)
 			destroy_workqueue(hp_omen_rgb_wq);
 			hp_omen_rgb_wq = NULL;
 		}
+		hp_omen_release_wmi_mutex();
 		return;
 	}
 
@@ -1041,6 +1073,7 @@ static void __exit hp_omen_extra_exit(void)
 	hp_omen_extra = NULL;
 	destroy_workqueue(hp_omen_rgb_wq);
 	hp_omen_rgb_wq = NULL;
+	hp_omen_release_wmi_mutex();
 
 	pr_info("RGB companion driver unloaded\n");
 }
