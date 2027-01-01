@@ -29,7 +29,7 @@ fn suggested_profile(samples: &[SystemStats]) -> (&'static str, &'static str) {
     }
     if samples.iter().all(|s| {
         s.battery.as_ref().is_some_and(|b| b.ac_online)
-            && (matches!(s.cpu_load, 80.0..=100.0) || matches!(s.gpu_load, 80.0..=100.0))
+            && (matches!(s.cpu_load, 0.8..=1.0) || matches!(s.gpu_load, 0.8..=1.0))
     }) {
         return (
             "performance",
@@ -86,11 +86,16 @@ mod tests {
 
     #[test]
     fn recommends_profiles_from_source_and_sustained_load() {
-        let ac_heavy = [sample(true, 90.0), sample(true, 80.0)];
+        let ac_heavy = [sample(true, 0.9), sample(true, 0.8)];
         assert_eq!(suggested_profile(&ac_heavy).0, "performance");
-        assert_eq!(suggested_profile(&[sample(true, 70.0)]).0, "balanced");
+        let gpu_heavy = SystemStats {
+            gpu_load: 0.9,
+            ..sample(true, 0.1)
+        };
+        assert_eq!(suggested_profile(&[gpu_heavy]).0, "performance");
+        assert_eq!(suggested_profile(&[sample(true, 0.7)]).0, "balanced");
         assert_eq!(
-            suggested_profile(&[sample(true, 95.0), sample(false, 95.0)]).0,
+            suggested_profile(&[sample(true, 0.95), sample(false, 0.95)]).0,
             "power-saver"
         );
         assert_eq!(suggested_profile(&[SystemStats::default()]).0, "balanced");
