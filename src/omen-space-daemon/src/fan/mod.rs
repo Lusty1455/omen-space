@@ -35,6 +35,7 @@ pub struct FanState {
     pub minimum_manual_pwm: u32,
     pub zero_pct_manual_pwm: bool,
     pub prefer_ec_auto_fan: bool,
+    pub auto_fan_on_cpu_power: bool,
     pub found_fans: Vec<u32>,
     pub max_speeds: HashMap<u32, u32>,
     pub fallback_paths: HashMap<u32, PathBuf>,
@@ -91,6 +92,7 @@ impl FanService {
             minimum_manual_pwm: effective_min_pwm,
             zero_pct_manual_pwm: config.zero_pct_manual_pwm,
             prefer_ec_auto_fan: caps.prefer_ec_auto_fan,
+            auto_fan_on_cpu_power: caps.auto_fan_on_cpu_power,
             found_fans: Vec::new(),
             max_speeds: HashMap::new(),
             fallback_paths: HashMap::new(),
@@ -264,6 +266,7 @@ impl FanService {
         let mut applied = AppliedDuty::default();
         let mut thermal_tracker = ThermalMonitorTracker::new();
         let mut cpu_power = CpuPower::default();
+        let watch_cpu_power = self.state.lock().await.auto_fan_on_cpu_power;
 
         loop {
             interval.tick().await;
@@ -286,9 +289,10 @@ impl FanService {
                 }
             }
 
-            let energy_uj = sysfs_read(cpu_power::ENERGY_COUNTER, -1).await;
-            let cpu_busy =
-                cpu_power.is_busy(u64::try_from(energy_uj).ok(), std::time::Instant::now());
+            let cpu_busy = watch_cpu_power && {
+                let energy_uj = sysfs_read(cpu_power::ENERGY_COUNTER, -1).await;
+                cpu_power.is_busy(u64::try_from(energy_uj).ok(), std::time::Instant::now())
+            };
 
             let (cpu_temp, gpu_temp) = Self::get_temps().await;
             let temp = cpu_temp.max(gpu_temp);

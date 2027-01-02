@@ -13,6 +13,7 @@ fn test_state(hwmon: PathBuf) -> FanState {
         minimum_manual_pwm: 50,
         zero_pct_manual_pwm: false,
         prefer_ec_auto_fan: false,
+        auto_fan_on_cpu_power: false,
         found_fans: vec![1, 2],
         max_speeds,
         fallback_paths: HashMap::new(),

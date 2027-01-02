@@ -2,7 +2,7 @@
 //!
 //! On Victus-S boards the firmware cuts the CPU to about 35 W two minutes after it was given the
 //! fans. The CPU can then stay too cool for Auto mode to take them back, so looking at the
-//! temperature alone would leave it slow.
+//! temperature alone would leave it slow. Only used on boards with `auto_fan_on_cpu_power`.
 
 use std::time::Instant;
 
