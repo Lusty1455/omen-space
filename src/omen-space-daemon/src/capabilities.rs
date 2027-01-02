@@ -25,6 +25,11 @@ pub struct ModelCapabilities {
     #[serde(default)]
     pub prefer_ec_auto_fan: bool,
 
+    /// Auto fan mode also takes the fans when the CPU needs a lot of power. For boards whose
+    /// firmware otherwise cuts that power and leaves the CPU too cool for Auto to notice (#618).
+    #[serde(default)]
+    pub auto_fan_on_cpu_power: bool,
+
     // Performance Modes
     pub supports_performance_modes: bool,
     pub performance_modes: Vec<String>,
@@ -101,6 +106,7 @@ impl Default for ModelCapabilities {
             min_fan_speed_percent: 0,
             minimum_manual_pwm: default_minimum_manual_pwm(),
             prefer_ec_auto_fan: false,
+            auto_fan_on_cpu_power: false,
 
             supports_performance_modes: true,
             performance_modes: vec![
@@ -237,6 +243,15 @@ mod tests {
         assert!(cap.allow_decoupled_wmi_thermal_policy_fallback);
         assert!(!cap.supports_undervolt); // AMD should not have undervolt enabled
         assert!(LinuxCapabilityClassifier::is_wmaa_abort_prone_board("8786"));
+    }
+
+    #[test]
+    fn auto_goes_by_cpu_power_only_on_boards_that_need_it() {
+        let by_cpu_power = |board_id| detect(board_id, "", "").auto_fan_on_cpu_power;
+        assert!(by_cpu_power("8BC2"));
+        // Its firmware cuts the power too, but the CPU stays at 60 °C or more (#302).
+        assert!(!by_cpu_power("8D41"));
+        assert!(!by_cpu_power("not in boards.json"));
     }
 
     #[test]

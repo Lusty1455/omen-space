@@ -1,5 +1,5 @@
 use super::curves::{
-    pct_to_pwm, pwm_enable_without_pwm_node, should_latch_max_pwm_enable,
+    default_auto_step_curve, pct_to_pwm, pwm_enable_without_pwm_node, should_latch_max_pwm_enable,
     should_recover_ec_max_latch, should_trigger_thermal_protection,
 };
 use super::*;
@@ -13,6 +13,7 @@ fn test_state(hwmon: PathBuf) -> FanState {
         minimum_manual_pwm: 50,
         zero_pct_manual_pwm: false,
         prefer_ec_auto_fan: false,
+        auto_fan_on_cpu_power: false,
         found_fans: vec![1, 2],
         max_speeds,
         fallback_paths: HashMap::new(),
